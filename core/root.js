@@ -52,11 +52,12 @@ export function mountRoot(state) {
 export const REFOCUS_MS = 150;
 
 /**
- * The scale above which a resting flat plane is laid out at its scale (CSS `zoom`) instead of scaled. Some engines
- * never redraw a transformed layer at a new scale: WebKitGTK drawing on the GPU shows an upscaled bitmap at any
- * scale above 1, at rest too (a live check on the GPU, 2026-11-24); a plane laid out with `zoom` paints at its real
- * size there and everywhere. Not below 1: WebKit holds text zoomed under 9 px at 9 px (its minimum logical font
- * size, which WebKitGTK does not expose), so a plane zoomed out by layout would reflow its text.
+ * A resting flat plane is laid out at its scale (CSS `zoom`) instead of scaled. Some engines never redraw a transformed
+ * layer at a new scale: WebKitGTK drawing on the GPU shows an upscaled bitmap above 1 and an aliased, minified one
+ * below it, at rest too (a live check on the GPU, 2026-11-24); a plane laid out with `zoom` paints at its real size
+ * there and everywhere. Above `LAYOUT_ZOOM_FROM` that is always safe. Below it an engine may hold zoomed text at a
+ * minimum size (WebKit: 9 px, its minimum logical font size, not exposed by WebKitGTK), which reflows it; so below it
+ * the plane keeps the zoom only if its smallest HTML text keeps its box (`smallestText`), else it stays scaled.
  */
 export const LAYOUT_ZOOM_FROM = 1;
 
@@ -95,20 +96,55 @@ function planePass(root, ctx) {
 }
 
 /**
- * The camera has rested: drop the layer hint, so the plane redraws at its scale; a flat one above
- * `LAYOUT_ZOOM_FROM` is laid out at it (`zoom`, then its translate, the last write), so it paints at its real size.
- * `root.zoomed` is the scale it is laid out at (0: none); every blit is measured again when that changes.
+ * The camera has rested: drop the layer hint, so the plane redraws at its scale; a flat one is laid out at it (`zoom`,
+ * then its translate, the last write), so it paints at its real size, below `LAYOUT_ZOOM_FROM` only when that
+ * reflowed nothing. `root.zoomed` is the scale it is laid out at (0: none); every blit is measured again when that
+ * changes.
  */
 function restPlane(root) {
   root.refocusDue = false;
   root.plane.style.willChange = '';
   const { x, y, scale } = root.camera;
-  if (root.camera.is3d || !(scale > LAYOUT_ZOOM_FROM)) return;
-  if (root.zoomed !== scale) remeasure(root);   // after a pan it is laid out at this scale already
+  if (root.camera.is3d || scale === 1) return;
+  const fresh = root.zoomed !== scale;          // after a pan it is laid out at this scale already
+  const text = fresh && scale < LAYOUT_ZOOM_FROM ? smallestText(root.plane) : null;
+  const was = text && sizesOf(text);            // a clean layout: read before the zoom is written, nothing forced
   root.plane.style.zoom = scale;
   root.plane.style.transform = formatLayoutZoom(x, y, scale);
+  if (!fresh) return;
+  // One forced layout, before anything is painted: the smallest text's box against its box unzoomed, give or take
+  // the rounding a whole layout pixel brings at this scale.
+  if (was && sizesOf(text).some((now, k) => Math.abs(now - was[k]) > 1 / scale + 1)) {
+    // Taken back in the same frame, before anything is painted: a reflowed layout is never shown.
+    root.plane.style.zoom = '';
+    root.plane.style.transform = formatTransform3D(x, y, 0, scale);
+    return;
+  }
+  remeasure(root);
   root.zoomed = scale;
 }
+
+/**
+ * The element of the smallest font size holding laid-out HTML text under `plane`, if any. An engine that holds zoomed
+ * text at a minimum size (WebKit: 9 px) holds the smallest first, so if its box keeps under the zoom, no text was held;
+ * its scroll size catches text grown inside a box of a declared size. SVG text is never held.
+ */
+function smallestText(plane) {
+  const walker = document.createTreeWalker(plane, 4);     // NodeFilter.SHOW_TEXT
+  let least = Infinity;
+  let found;
+  for (let node; (node = walker.nextNode());) {
+    const el = node.parentElement;
+    const size = el instanceof HTMLElement && node.data.trim() ? parseFloat(getComputedStyle(el).fontSize) : 0;
+    if (size > 0 && size < least && el.offsetHeight) {
+      least = size;
+      found = el;
+    }
+  }
+  return found;
+}
+
+const sizesOf = (el) => [el.offsetWidth, el.offsetHeight, el.scrollWidth, el.scrollHeight];
 
 /**
  * Every blit on the root measured again next frame. Laid out at another size, text of `line-height: normal` takes

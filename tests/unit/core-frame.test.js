@@ -125,9 +125,9 @@ test('frame - a pan of a plane laid out at its scale keeps the zoom, moves one l
   assert.ok(!spy.entries.some((entry) => entry.name === 'offsetHeight'), 'the same scale: nothing to measure again');
 });
 
-test('frame - at or below LAYOUT_ZOOM_FROM, and under a 3D camera, a resting plane keeps its transform', (t) => {
+test('frame - below LAYOUT_ZOOM_FROM a resting plane is laid out at its scale unless its text is held', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { root } = scene(t);
+  const { root, card } = scene(t);
   let now = 16;
   const rest = (camera) => {
     Object.assign(root.camera, camera);
@@ -135,12 +135,23 @@ test('frame - at or below LAYOUT_ZOOM_FROM, and under a 3D camera, a resting pla
     t.mock.timers.tick(REFOCUS_MS);
     root.loop((now += 16));
   };
-  for (const scale of [LAYOUT_ZOOM_FROM, 0.3]) {
-    rest({ x: 5, y: 5, scale });
-    assert.equal(root.plane.style.zoom, '', `scale ${scale}`);
-    assert.match(root.plane.style.transform, /^translate3d\(/);
-    assert.equal(root.plane.style.willChange, '', 'the layer hint still goes');
-  }
+  rest({ x: 5, y: 5, scale: 1 });
+  assert.deepEqual(planeStyle(root), ['', 'translate3d(5.00px, 5.00px, 0.00px)', ''], 'at 1: nothing to lay out');
+  rest({ scale: 0.3 });
+  assert.deepEqual(planeStyle(root), ['0.3', 'translate(16.6667px, 16.6667px)', ''], 'nothing reflowed: laid out');
+  assert.equal(root.zoomed, 0.3);
+
+  // An engine that holds zoomed text at a minimum size: laid out at a zoom below 1, the card's title, its smallest
+  // text, grows from 20 to 80 high.
+  const title = card.el.querySelector('[data-slot="title"]');
+  title.style.fontSize = '12px';
+  const height = () => (root.plane.style.zoom ? 80 : 20);
+  Object.defineProperty(title, 'offsetHeight', { configurable: true, get: height });
+  rest({ scale: 0.5 });
+  assert.deepEqual(planeStyle(root), ['', 'translate3d(5.00px, 5.00px, 0.00px) scale(0.5000)', ''],
+    'text grown under the zoom: taken back in the same frame, the plane stays scaled');
+  assert.equal(root.zoomed, 0);
+
   rest({ scale: 4, perspective: 1000, rotateX: 20 });
   assert.equal(root.plane.style.zoom, '', 'a tilted plane is never zoomed');
   assert.match(root.plane.style.transform, /^matrix3d\(/);

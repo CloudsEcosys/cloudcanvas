@@ -8,7 +8,7 @@ records the migration surface, not the commit history.
 
 ### Changed
 
-- A flat camera resting above scale 1 lays the plane out at its scale: `zoom: scale` and `translate(x / scale,
+- A flat camera at rest lays the plane out at its scale: `zoom: scale` and `translate(x / scale,
   y / scale)`, written 150 ms after the camera stops. A pan (only x and y change) keeps the zoom and moves the plane
   as one layer, `translate3d(x / scale, y / scale, 0)`, so it stays drawn at its real size while it moves; a zoom or a
   tilt clears the zoom and writes `translate3d(...) scale(...)` again, so motion stays one composited layer. WebKitGTK
@@ -16,8 +16,12 @@ records the migration surface, not the commit history.
   laid out with `zoom` paints at its real size. Boxes, `offset*` sizes and hit testing are the same in both forms in
   Chromium and WebKitGTK. Text with `line-height: normal` takes its line boxes from the font at the size laid out,
   so what flows under it may move by up to one layout px at rest; an explicit line height moves nothing. Every
-  blit is measured again the frame after each switch, so its bounds follow what is drawn. Not at or
-  below 1: WebKit keeps zoomed text at 9 px at least (its minimum logical font size), which would reflow it.
+  blit is measured again the frame after each switch, so its bounds follow what is drawn. Below 1 the zoom is kept
+  only if the plane's smallest HTML text keeps its box under it: WebKit holds zoomed text at 9 px at least (its
+  minimum logical font size, which WebKitGTK does not expose), which would reflow it. The check reads that one
+  element before and after the zoom in the same frame and takes the zoom back before anything is painted; SVG text
+  is never held, so a plane of SVG is drawn at its true small size. Below 1 a rest pass costs a walk of the plane's
+  text (13 ms for 500 refused HTML cards in WebKitGTK on the GPU).
 
 ## 0.7.1
 

@@ -722,12 +722,36 @@ function restPlane(root) {
   root.refocusDue = false;
   root.plane.style.willChange = "";
   const { x, y, scale } = root.camera;
-  if (root.camera.is3d || !(scale > LAYOUT_ZOOM_FROM)) return;
-  if (root.zoomed !== scale) remeasure(root);
+  if (root.camera.is3d || scale === 1) return;
+  const fresh = root.zoomed !== scale;
+  const text = fresh && scale < LAYOUT_ZOOM_FROM ? smallestText(root.plane) : null;
+  const was = text && sizesOf(text);
   root.plane.style.zoom = scale;
   root.plane.style.transform = formatLayoutZoom(x, y, scale);
+  if (!fresh) return;
+  if (was && sizesOf(text).some((now, k) => Math.abs(now - was[k]) > 1 / scale + 1)) {
+    root.plane.style.zoom = "";
+    root.plane.style.transform = formatTransform3D(x, y, 0, scale);
+    return;
+  }
+  remeasure(root);
   root.zoomed = scale;
 }
+function smallestText(plane) {
+  const walker = document.createTreeWalker(plane, 4);
+  let least = Infinity;
+  let found;
+  for (let node; node = walker.nextNode(); ) {
+    const el = node.parentElement;
+    const size = el instanceof HTMLElement && node.data.trim() ? parseFloat(getComputedStyle(el).fontSize) : 0;
+    if (size > 0 && size < least && el.offsetHeight) {
+      least = size;
+      found = el;
+    }
+  }
+  return found;
+}
+var sizesOf = (el) => [el.offsetWidth, el.offsetHeight, el.scrollWidth, el.scrollHeight];
 function remeasure(root) {
   for (const element of root.plane.querySelectorAll(`[${BLIT_ATTR}]`)) {
     const state = stateOf(element);
