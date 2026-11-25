@@ -82,6 +82,7 @@ function planePass(root, ctx) {
   if (root.zoomed) {
     root.plane.style.zoom = '';
     root.zoomed = false;
+    remeasure(root);
   }
   // While it moves, one composited layer keeps a pan or zoom cheap. Written before the transform, which stays last.
   if (root.plane.style.willChange !== 'transform') root.plane.style.willChange = 'transform';
@@ -103,6 +104,19 @@ function restPlane(root) {
   root.plane.style.zoom = String(scale);
   root.plane.style.transform = formatLayoutZoom(x, y, scale);
   root.zoomed = true;
+  remeasure(root);
+}
+
+/**
+ * Every blit on the root measured again next frame. Laid out at another size, text of `line-height: normal` takes
+ * its line boxes from the font at that size, so a box can differ by a layout pixel either side of the switch.
+ */
+function remeasure(root) {
+  for (const element of root.plane.querySelectorAll(`[${BLIT_ATTR}]`)) {
+    const state = stateOf(element);
+    if (state) root.measure.add(state);
+  }
+  schedule(root);
 }
 
 /** After `REFOCUS_MS` without a camera move, mark the plane due and ask for a frame; its write phase refocuses. */

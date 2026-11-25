@@ -5,7 +5,8 @@
  * placement the handles claim is where Chromium draws it, a declared size is
  * the measured size, the scope offset is the one the child is drawn at, the
  * camera moves the plane, a camera resting above 1 lays the plane out at its scale with every box, size and hit
- * where the moving plane had them, and a settled root asks for no frame.
+ * where the moving plane had them and every blit's bounds measured again to match, and a settled root asks for no
+ * frame.
  *
  * Run with `npm run test:browser`; fails without Playwright unless CLOUDCANVAS_BROWSER_OPTIONAL=1 (then skipped whole).
  */
@@ -100,6 +101,11 @@ function registerSuite(launcher) {
       assert.deepEqual(resting.sizes.slice(0, 3), moving.sizes.slice(0, 3), 'offset sizes are layout units in both');
       assert.ok(Math.abs(resting.sizes[3] - moving.sizes[3]) <= 1, 'the scope offset, within one layout px');
       assert.deepEqual([moving.hit, resting.hit], ['kid', 'kid'], 'a point mapped through the camera lands on the kid');
+      // Measured again at rest, bounds match what is drawn, to the whole layout pixel `offset*` reads in.
+      for (const id of ['card', 'kid', 'grandkid']) {
+        const near = id === 'card' ? 0.5 : scale / 2 + 0.5;
+        assertNear(resting.claimed[id], resting.boxes[id], near, `${scale} ${id}: claimed at rest, drawn`);
+      }
     }
     // With an explicit line height, text lays out alike at every size: nothing moves at all.
     await page.evaluate(() => document.head.append(Object.assign(document.createElement('style'),
@@ -191,8 +197,14 @@ async function placeAndRest(camera) {
     const kid = window.__core.kid.bounds;
     const at = [host.left + root.camera.x + (kid.x + kid.w / 2) * root.camera.scale,
       host.top + root.camera.y + (kid.y + kid.h / 2) * root.camera.scale];
+    const { x: cx, y: cy, scale: s } = root.camera;
+    const claimed = (id) => {
+      const b = window.__core[id].bounds;
+      return [host.left + cx + b.x * s, host.top + cy + b.y * s, b.w * s, b.h * s];
+    };
     return {
       zoom: root.plane.style.zoom,
+      claimed: Object.fromEntries(ids.map((id) => [id, claimed(id)])),
       boxes: Object.fromEntries(ids.map((id) => [id, box(id)])),
       sizes: [...ids.map((id) => [el(id).offsetWidth, el(id).offsetHeight]),
         el('card').querySelector('[data-scope]').offsetTop],

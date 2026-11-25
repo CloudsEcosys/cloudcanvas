@@ -736,6 +736,7 @@ var CloudCanvas = (() => {
     if (root.zoomed) {
       root.plane.style.zoom = "";
       root.zoomed = false;
+      remeasure(root);
     }
     if (root.plane.style.willChange !== "transform") root.plane.style.willChange = "transform";
     root.plane.style.transform = flat ? formatTransform3D(x, y, 0, scale) : `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(",")})`;
@@ -749,6 +750,14 @@ var CloudCanvas = (() => {
     root.plane.style.zoom = String(scale);
     root.plane.style.transform = formatLayoutZoom(x, y, scale);
     root.zoomed = true;
+    remeasure(root);
+  }
+  function remeasure(root) {
+    for (const element of root.plane.querySelectorAll(`[${BLIT_ATTR}]`)) {
+      const state = stateOf(element);
+      if (state) root.measure.add(state);
+    }
+    schedule(root);
   }
   function armRefocus(root) {
     if (typeof setTimeout !== "function") return;

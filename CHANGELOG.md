@@ -14,7 +14,8 @@ records the migration surface, not the commit history.
   drawing on the GPU never redraws a transformed layer at its new scale (an upscaled bitmap, at rest too); a plane
   laid out with `zoom` paints at its real size. Boxes, `offset*` sizes and hit testing are the same in both forms in
   Chromium and WebKitGTK. Text with `line-height: normal` takes its line boxes from the font at the size laid out,
-  so what flows under it may move by up to one layout px at rest; an explicit line height moves nothing. Not at or
+  so what flows under it may move by up to one layout px at rest; an explicit line height moves nothing. Every
+  blit is measured again the frame after each switch, so its bounds follow what is drawn. Not at or
   below 1: WebKit keeps zoomed text at 9 px at least (its minimum logical font size), which would reflow it.
 
 ## 0.7.1

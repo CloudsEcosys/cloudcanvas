@@ -123,7 +123,7 @@ test('frame - at or below LAYOUT_ZOOM_FROM, and under a 3D camera, a resting pla
   assert.match(root.plane.style.transform, /^matrix3d\(/);
 });
 
-test('frame - the rest frame writes the zoom, then the translate last, and the root idles after it', (t) => {
+test('frame - the rest frame writes the zoom, the translate last; one frame re-measures, then the root idles', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { root, requests } = scene(t);
   Object.assign(root.camera, { scale: 2.5 });
@@ -138,9 +138,14 @@ test('frame - the rest frame writes the zoom, then the translate last, and the r
     JSON.stringify(writes));
   assert.equal(writes[writes.length - 1], 'style.transform', 'the plane transform is the last write');
   spy.entries.length = 0;
+  root.loop(64);
+  assert.ok(spy.entries.some((entry) => entry.kind === 'read' && entry.name === 'offsetHeight'),
+    'the frame after re-measures every blit: laid out at its scale, a box can differ by a layout pixel');
+  assert.deepEqual(spy.entries.filter((entry) => entry.kind === 'write'), [], 'a measuring frame only reads');
+  spy.entries.length = 0;
   const asked = requests.length;
-  for (let frame = 0; frame < 3; frame += 1) loopStep(root, 64 + frame * 16);
-  assert.deepEqual(spy.entries, [], 'a rested, zoomed plane touches nothing more');
+  for (let frame = 0; frame < 3; frame += 1) loopStep(root, 80 + frame * 16);
+  assert.deepEqual(spy.entries, [], 'then a rested, zoomed plane touches nothing more');
   assert.equal(requests.length, asked, 'and asks for no frame');
 });
 
