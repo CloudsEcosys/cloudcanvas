@@ -9,8 +9,9 @@ records the migration surface, not the commit history.
 ### Changed
 
 - A flat camera resting above scale 1 lays the plane out at its scale: `zoom: scale` and `translate(x / scale,
-  y / scale)`, written 150 ms after the camera stops. The next camera move
-  clears the zoom and writes `translate3d(...) scale(...)` again, so motion stays one composited layer. WebKitGTK
+  y / scale)`, written 150 ms after the camera stops. A pan (only x and y change) keeps the zoom and moves the plane
+  as one layer, `translate3d(x / scale, y / scale, 0)`, so it stays drawn at its real size while it moves; a zoom or a
+  tilt clears the zoom and writes `translate3d(...) scale(...)` again, so motion stays one composited layer. WebKitGTK
   drawing on the GPU never redraws a transformed layer at its new scale (an upscaled bitmap, at rest too); a plane
   laid out with `zoom` paints at its real size. Boxes, `offset*` sizes and hit testing are the same in both forms in
   Chromium and WebKitGTK. Text with `line-height: normal` takes its line boxes from the font at the size laid out,

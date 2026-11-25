@@ -178,8 +178,9 @@ function formatTransform3D(x, y, z = 0, scale = 1) {
   const translate = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, ${z.toFixed(2)}px)`;
   return scale === 1 ? translate : `${translate} scale(${scale.toFixed(4)})`;
 }
-function formatLayoutZoom(x, y, scale) {
-  return `translate(${(x / scale).toFixed(4)}px, ${(y / scale).toFixed(4)}px)`;
+function formatLayoutZoom(x, y, scale, layer) {
+  const at = `${(x / scale).toFixed(4)}px, ${(y / scale).toFixed(4)}px`;
+  return layer ? `translate3d(${at}, 0px)` : `translate(${at})`;
 }
 function defaultPort(b) {
   const element = b.el;
@@ -230,7 +231,7 @@ function createRoot(options = {}) {
     loop: null,
     frameCount: 0,
     applied: null,
-    zoomed: false,
+    zoomed: 0,
     /** States queued for the next write (`dirty`) and read (`measure`) phases. */
     dirty: /* @__PURE__ */ new Set(),
     measure: /* @__PURE__ */ new Set(),
@@ -701,20 +702,20 @@ function planePass(root, ctx) {
     return;
   }
   const camera = root.camera;
-  const { x, y, scale } = camera;
   const flat = !camera.is3d;
   if (!flat || root.wrote3d) {
     root.host.style.perspective = camera.perspective ? `${camera.perspective}px` : "";
     root.plane.style.transformStyle = flat ? "" : "preserve-3d";
     root.wrote3d = !flat;
   }
-  if (root.zoomed) {
+  if (root.zoomed && !(flat && camera.scale === root.zoomed)) {
     root.plane.style.zoom = "";
-    root.zoomed = false;
+    root.zoomed = 0;
     remeasure(root);
   }
   if (root.plane.style.willChange !== "transform") root.plane.style.willChange = "transform";
-  root.plane.style.transform = flat ? formatTransform3D(x, y, 0, scale) : `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(",")})`;
+  const { x, y, scale } = camera;
+  root.plane.style.transform = !flat ? `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(",")})` : root.zoomed ? formatLayoutZoom(x, y, scale, true) : formatTransform3D(x, y, 0, scale);
   armRefocus(root);
 }
 function restPlane(root) {
@@ -722,10 +723,10 @@ function restPlane(root) {
   root.plane.style.willChange = "";
   const { x, y, scale } = root.camera;
   if (root.camera.is3d || !(scale > LAYOUT_ZOOM_FROM)) return;
-  root.plane.style.zoom = String(scale);
+  if (root.zoomed !== scale) remeasure(root);
+  root.plane.style.zoom = scale;
   root.plane.style.transform = formatLayoutZoom(x, y, scale);
-  root.zoomed = true;
-  remeasure(root);
+  root.zoomed = scale;
 }
 function remeasure(root) {
   for (const element of root.plane.querySelectorAll(`[${BLIT_ATTR}]`)) {

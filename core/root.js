@@ -71,40 +71,43 @@ function planePass(root, ctx) {
     return;
   }
   const camera = root.camera;
-  const { x, y, scale } = camera;
   const flat = !camera.is3d;
   if (!flat || root.wrote3d) {
     root.host.style.perspective = camera.perspective ? `${camera.perspective}px` : '';
     root.plane.style.transformStyle = flat ? '' : 'preserve-3d';
     root.wrote3d = !flat;
   }
-  // A plane laid out at its scale goes back to being one scaled layer while the camera moves.
-  if (root.zoomed) {
+  // A plane laid out at its scale stays so while only x and y change (a pan moves it as one layer, drawn at its real
+  // size); a new scale or a tilt makes it one scaled layer again until it rests.
+  if (root.zoomed && !(flat && camera.scale === root.zoomed)) {
     root.plane.style.zoom = '';
-    root.zoomed = false;
+    root.zoomed = 0;
     remeasure(root);
   }
   // While it moves, one composited layer keeps a pan or zoom cheap. Written before the transform, which stays last.
   if (root.plane.style.willChange !== 'transform') root.plane.style.willChange = 'transform';
-  root.plane.style.transform = flat
-    ? formatTransform3D(x, y, 0, scale)
-    : `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(',')})`;
+  // The tilt's matrix, a pan of the plane laid out at its scale, or one scaled layer.
+  const { x, y, scale } = camera;
+  root.plane.style.transform = !flat
+    ? `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(',')})`
+    : root.zoomed ? formatLayoutZoom(x, y, scale, true) : formatTransform3D(x, y, 0, scale);
   armRefocus(root);
 }
 
 /**
  * The camera has rested: drop the layer hint, so the plane redraws at its scale; a flat one above
  * `LAYOUT_ZOOM_FROM` is laid out at it (`zoom`, then its translate, the last write), so it paints at its real size.
+ * `root.zoomed` is the scale it is laid out at (0: none); every blit is measured again when that changes.
  */
 function restPlane(root) {
   root.refocusDue = false;
   root.plane.style.willChange = '';
   const { x, y, scale } = root.camera;
   if (root.camera.is3d || !(scale > LAYOUT_ZOOM_FROM)) return;
-  root.plane.style.zoom = String(scale);
+  if (root.zoomed !== scale) remeasure(root);   // after a pan it is laid out at this scale already
+  root.plane.style.zoom = scale;
   root.plane.style.transform = formatLayoutZoom(x, y, scale);
-  root.zoomed = true;
-  remeasure(root);
+  root.zoomed = scale;
 }
 
 /**

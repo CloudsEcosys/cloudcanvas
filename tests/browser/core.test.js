@@ -117,6 +117,22 @@ function registerSuite(launcher) {
     await page.close();
   });
 
+  test('core - a pan at a resting zoom keeps the plane laid out at its scale; every box moves by the pan', async () => {
+    const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
+    await frames(page, 200);
+    const [, resting] = await page.evaluate(placeAndRest, { x: 30, y: -40, scale: 4 });
+    const panning = await page.evaluate(panBy, 40);
+    assert.equal(panning.zoom, '4', 'still laid out at its scale while it pans');
+    const [at, down, depth] = panning.transform.match(/^translate3d\((.*)\)$/)[1].split(',').map(parseFloat);
+    assert.deepEqual([at, down, depth], [17.5, -10, 0], 'a pan moves it as one layer, in its own zoomed units');
+    for (const id of ['card', 'kid', 'grandkid']) {
+      const moved = resting.boxes[id].map((value, k) => (k === 0 ? value + 40 : value));
+      assertNear(panning.boxes[id], moved, 0.5, `${id} panned`);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   test('core - the rest frame of 500 blits at scale 3 (reported, not asserted)', async (t) => {
     const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
     await frames(page, 200);
@@ -245,4 +261,22 @@ async function restCost({ count, scale }) {
     requestAnimationFrame(tick);
   });
   return Math.round(longest);
+}
+
+/** In the page: the camera panned by `dx` over five frames; the plane's zoom, transform and boxes mid-pan. */
+async function panBy(dx) {
+  const { schedule } = await import('/core/frame.js');
+  const { app, stateOf } = window.__core;
+  const root = stateOf(app.el).root;
+  for (let step = 0; step < 5; step += 1) {
+    root.camera.x += dx / 5;
+    schedule(root);
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  const box = (id) => {
+    const r = document.getElementById(id).getBoundingClientRect();
+    return [r.x, r.y, r.width, r.height];
+  };
+  return { zoom: root.plane.style.zoom, transform: root.plane.style.transform,
+    boxes: Object.fromEntries(['card', 'kid', 'grandkid'].map((id) => [id, box(id)])) };
 }

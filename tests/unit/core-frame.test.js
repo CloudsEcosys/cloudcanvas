@@ -93,13 +93,36 @@ test('frame - a flat camera resting above 1 is laid out at its scale; the next m
   root.loop(32);
   assert.deepEqual(planeStyle(root), ['4', 'translate(10.0000px, -5.0000px)', ''],
     'at rest it is laid out at its scale, its translate in its own zoomed units');
-  assert.equal(root.zoomed, true);
+  assert.equal(root.zoomed, 4);
 
-  root.camera.x = 60;
+  root.camera.scale = 3;
   root.loop(48);
-  assert.deepEqual(planeStyle(root), ['', 'translate3d(60.00px, -20.00px, 0.00px) scale(4.0000)', 'transform'],
-    'the next move clears the zoom and scales one layer again');
-  assert.equal(root.zoomed, false);
+  assert.deepEqual(planeStyle(root), ['', 'translate3d(40.00px, -20.00px, 0.00px) scale(3.0000)', 'transform'],
+    'a zoom clears the zoom and scales one layer again');
+  assert.equal(root.zoomed, 0);
+});
+
+test('frame - a pan of a plane laid out at its scale keeps the zoom, moves one layer, measures nothing', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { root } = scene(t);
+  Object.assign(root.camera, { x: 40, y: -20, scale: 4 });
+  root.loop(16);
+  t.mock.timers.tick(REFOCUS_MS);
+  root.loop(32);
+  root.loop(48);                        // the re-measure after the switch
+  const spy = installDomSpy();
+  t.after(spy.restore);
+  root.camera.x = 60;
+  root.loop(64);
+  assert.deepEqual(planeStyle(root), ['4', 'translate3d(15.0000px, -5.0000px, 0px)', 'transform'],
+    'while it pans, the plane stays laid out at its scale, one layer');
+  root.loop(80);
+  assert.ok(!spy.entries.some((entry) => entry.name === 'offsetHeight'), 'a pan changes no layout: no re-measure');
+  t.mock.timers.tick(REFOCUS_MS);
+  root.loop(96);
+  assert.deepEqual(planeStyle(root), ['4', 'translate(15.0000px, -5.0000px)', ''], 'at rest again, the 2D translate');
+  root.loop(112);
+  assert.ok(!spy.entries.some((entry) => entry.name === 'offsetHeight'), 'the same scale: nothing to measure again');
 });
 
 test('frame - at or below LAYOUT_ZOOM_FROM, and under a 3D camera, a resting plane keeps its transform', (t) => {

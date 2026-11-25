@@ -17,11 +17,13 @@ export function formatTransform3D(x, y, z = 0, scale = 1) {
 }
 
 /**
- * A resting plane laid out at `scale` (CSS `zoom`): its translate is in its own zoomed units, so `x / scale`
- * lands where `translate3d(x, y) scale(scale)` would. `./root.js` writes it with `zoom: scale`.
+ * A plane laid out at `scale` (CSS `zoom`): its translate is in its own zoomed units, so `x / scale` lands where
+ * `translate3d(x, y) scale(scale)` would. `./root.js` writes it with `zoom: scale`: a 2D translate at rest, and a
+ * `translate3d` (`layer`) while a pan moves it as one layer.
  */
-export function formatLayoutZoom(x, y, scale) {
-  return `translate(${(x / scale).toFixed(4)}px, ${(y / scale).toFixed(4)}px)`;
+export function formatLayoutZoom(x, y, scale, layer) {
+  const at = `${(x / scale).toFixed(4)}px, ${(y / scale).toFixed(4)}px`;
+  return layer ? `translate3d(${at}, 0px)` : `translate(${at})`;
 }
 
 /** Forget the last placement written for an element, so the next port call writes it in full. */
