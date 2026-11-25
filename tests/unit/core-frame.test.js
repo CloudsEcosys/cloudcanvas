@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { blit, type } from '../../core/index.js';
 import { stateOf } from '../../core/state.js';
 import { loopStep, runFrame, frameDelta, FRAME_MS, MAX_FRAME_DELTA_MS } from '../../core/frame.js';
+import { LAYOUT_ZOOM_FROM, REFOCUS_MS } from '../../core/root.js';
 import { installDomSpy } from '../helpers/dom-spy.js';
 import { resetDocument } from '../helpers/dom.js';
 
@@ -76,6 +77,71 @@ test('frame - the plane composites while the camera moves, and refocuses once it
   t.mock.timers.tick(1);
   root.loop(48);
   assert.equal(root.plane.style.willChange, '', 'at rest the hint goes, so the plane redraws sharp at its scale');
+});
+
+/** The plane's zoom, transform and layer hint, as written. */
+const planeStyle = (root) => [root.plane.style.zoom, root.plane.style.transform, root.plane.style.willChange];
+
+test('frame - a flat camera resting above 1 is laid out at its scale; the next move scales one layer again', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { root } = scene(t);
+  Object.assign(root.camera, { x: 40, y: -20, scale: 4 });
+  root.loop(16);
+  assert.deepEqual(planeStyle(root), ['', 'translate3d(40.00px, -20.00px, 0.00px) scale(4.0000)', 'transform'],
+    'while it moves the plane is one scaled layer');
+  t.mock.timers.tick(REFOCUS_MS);
+  root.loop(32);
+  assert.deepEqual(planeStyle(root), ['4', 'translate(10.0000px, -5.0000px)', ''],
+    'at rest it is laid out at its scale, its translate in its own zoomed units');
+  assert.equal(root.zoomed, true);
+
+  root.camera.x = 60;
+  root.loop(48);
+  assert.deepEqual(planeStyle(root), ['', 'translate3d(60.00px, -20.00px, 0.00px) scale(4.0000)', 'transform'],
+    'the next move clears the zoom and scales one layer again');
+  assert.equal(root.zoomed, false);
+});
+
+test('frame - at or below LAYOUT_ZOOM_FROM, and under a 3D camera, a resting plane keeps its transform', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { root } = scene(t);
+  let now = 16;
+  const rest = (camera) => {
+    Object.assign(root.camera, camera);
+    root.loop((now += 16));
+    t.mock.timers.tick(REFOCUS_MS);
+    root.loop((now += 16));
+  };
+  for (const scale of [LAYOUT_ZOOM_FROM, 0.3]) {
+    rest({ x: 5, y: 5, scale });
+    assert.equal(root.plane.style.zoom, '', `scale ${scale}`);
+    assert.match(root.plane.style.transform, /^translate3d\(/);
+    assert.equal(root.plane.style.willChange, '', 'the layer hint still goes');
+  }
+  rest({ scale: 4, perspective: 1000, rotateX: 20 });
+  assert.equal(root.plane.style.zoom, '', 'a tilted plane is never zoomed');
+  assert.match(root.plane.style.transform, /^matrix3d\(/);
+});
+
+test('frame - the rest frame writes the zoom, then the translate last, and the root idles after it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { root, requests } = scene(t);
+  Object.assign(root.camera, { scale: 2.5 });
+  root.loop(16);
+  root.loop(32);
+  t.mock.timers.tick(REFOCUS_MS);
+  const spy = installDomSpy();
+  t.after(spy.restore);
+  root.loop(48);
+  const writes = spy.entries.filter((entry) => entry.kind === 'write').map((entry) => entry.name);
+  assert.ok(writes.includes('style.zoom') && writes.indexOf('style.zoom') < writes.lastIndexOf('style.transform'),
+    JSON.stringify(writes));
+  assert.equal(writes[writes.length - 1], 'style.transform', 'the plane transform is the last write');
+  spy.entries.length = 0;
+  const asked = requests.length;
+  for (let frame = 0; frame < 3; frame += 1) loopStep(root, 64 + frame * 16);
+  assert.deepEqual(spy.entries, [], 'a rested, zoomed plane touches nothing more');
+  assert.equal(requests.length, asked, 'and asks for no frame');
 });
 
 test('frame - a settled root makes zero writes, zero reads, and requests no frame', (t) => {

@@ -34,7 +34,7 @@ export function createRoot(options = {}) {
   const root = {
     host: options.host || null, plane: options.plane || null, overlay: options.overlay || null,
     camera: options.camera, hostRect: DEFAULT_HOST_RECT, running: options.running !== false,
-    rafId: null, _lastTs: null, loop: null, frameCount: 0, applied: null,
+    rafId: null, _lastTs: null, loop: null, frameCount: 0, applied: null, zoomed: false,
     /** States queued for the next write (`dirty`) and read (`measure`) phases. */
     dirty: new Set(), measure: new Set(),
     hooks: { structure: new Set(), read: new Set(), write: new Set(), busy: new Set() },

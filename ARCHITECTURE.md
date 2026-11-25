@@ -40,7 +40,9 @@ each only when it moved against the last write (five floats), so a still blit co
 string. Any function `(b, ctx) => void` can replace it.
 
 **Camera** (`camera.js`). Pan and zoom, and optionally 3D: `perspective`, `rotateX` and `rotateY` with CSS's own
-definitions, the tilt about the host's centre. A flat camera writes `translate3d(...) scale(...)` on the plane;
+definitions, the tilt about the host's centre. A flat camera writes `translate3d(...) scale(...)` on the plane
+while it moves; resting above scale 1, the plane is laid out at its scale instead (`zoom` and a translate in its
+own units), so it paints at its real size in engines that never redraw a scaled layer;
 a 3D one writes `matrix3d(view())` there and the perspective on the host (a flat one leaves the host's own alone),
 and a host resize re-reads the box the tilt is centred on. `project` and `unproject` map canvas points to host
 pixels and back through the same matrices, so pointer input keeps landing on the canvas plane.

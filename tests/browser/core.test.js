@@ -4,7 +4,8 @@
  * The core in a real browser: a root with nested blits gets real layout, the
  * placement the handles claim is where Chromium draws it, a declared size is
  * the measured size, the scope offset is the one the child is drawn at, the
- * camera moves the plane, and a settled root asks for no frame.
+ * camera moves the plane, a camera resting above 1 lays the plane out at its scale with every box, size and hit
+ * where the moving plane had them, and a settled root asks for no frame.
  *
  * Run with `npm run test:browser`; fails without Playwright unless CLOUDCANVAS_BROWSER_OPTIONAL=1 (then skipped whole).
  */
@@ -84,6 +85,42 @@ function registerSuite(launcher) {
     await page.close();
   });
 
+  test('core - resting above 1, the plane is laid out at its scale; boxes, sizes and hits stay put', async () => {
+    const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
+    await frames(page, 200);
+    for (const scale of [2.5, 4]) {
+      const [moving, resting] = await page.evaluate(placeAndRest, { x: 30, y: -40, scale });
+      assert.deepEqual([moving.zoom, resting.zoom], ['', String(scale)], `${scale}: zoomed at rest only`);
+      assertNear(moving.boxes.card, resting.boxes.card, 0.5, `${scale} card`);
+      // The kid sits in the card's scope, under text of `line-height: normal`: its line boxes come from the font's
+      // metrics at the size laid out, so at rest it may move by up to one layout px (`scale` px on screen).
+      for (const id of ['kid', 'grandkid']) {
+        assertNear(moving.boxes[id], resting.boxes[id], scale + 0.5, `${scale} ${id}`);
+      }
+      assert.deepEqual(resting.sizes.slice(0, 3), moving.sizes.slice(0, 3), 'offset sizes are layout units in both');
+      assert.ok(Math.abs(resting.sizes[3] - moving.sizes[3]) <= 1, 'the scope offset, within one layout px');
+      assert.deepEqual([moving.hit, resting.hit], ['kid', 'kid'], 'a point mapped through the camera lands on the kid');
+    }
+    // With an explicit line height, text lays out alike at every size: nothing moves at all.
+    await page.evaluate(() => document.head.append(Object.assign(document.createElement('style'),
+      { textContent: '[data-type="card"] :is(h3, p) { line-height: 1.45; }' })));
+    const [moving, resting] = await page.evaluate(placeAndRest, { x: 12, y: 8, scale: 3 });
+    for (const id of ['card', 'kid', 'grandkid']) assertNear(moving.boxes[id], resting.boxes[id], 0.5, `3 ${id}`);
+    assert.deepEqual(resting.sizes, moving.sizes);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  test('core - the rest frame of 500 blits at scale 3 (reported, not asserted)', async (t) => {
+    const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
+    await frames(page, 200);
+    const longest = await page.evaluate(restCost, { count: 500, scale: 3 });
+    t.diagnostic(`the longest frame gap around the rest of 500 blits at scale 3: ${longest} ms`);
+    assert.ok(Number.isFinite(longest));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   test('core - a move lands next frame, view() moves the plane, and a settled root idles', async () => {
     const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
     await frames(page, 200);
@@ -130,4 +167,70 @@ function registerSuite(launcher) {
     assert.deepEqual(errors, []);
     await page.close();
   });
+}
+
+/** Each of a box's numbers within `tolerance` of the other's. */
+function assertNear(one, two, tolerance, what) {
+  one.forEach((value, k) => assert.ok(Math.abs(value - two[k]) <= tolerance, `${what}: ${one} moving, ${two} at rest`));
+}
+
+/** In the page: the camera to `x, y, scale`; the boxes, sizes, zoom and hit one frame after the move, then at rest. */
+async function placeAndRest(camera) {
+  const { schedule } = await import('/core/frame.js');
+  const { app, stateOf } = window.__core;
+  const root = stateOf(app.el).root;
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  const read = () => {
+    const ids = ['card', 'kid', 'grandkid'];
+    const box = (id) => {
+      const r = document.getElementById(id).getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height];
+    };
+    const el = (id) => document.getElementById(id);
+    const host = app.el.getBoundingClientRect();
+    const kid = window.__core.kid.bounds;
+    const at = [host.left + root.camera.x + (kid.x + kid.w / 2) * root.camera.scale,
+      host.top + root.camera.y + (kid.y + kid.h / 2) * root.camera.scale];
+    return {
+      zoom: root.plane.style.zoom,
+      boxes: Object.fromEntries(ids.map((id) => [id, box(id)])),
+      sizes: [...ids.map((id) => [el(id).offsetWidth, el(id).offsetHeight]),
+        el('card').querySelector('[data-scope]').offsetTop],
+      hit: document.elementFromPoint(...at)?.closest('[data-blit]')?.id ?? null
+    };
+  };
+  Object.assign(root.camera, camera);
+  schedule(root);
+  await frame();
+  await frame();
+  const moving = read();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  return [moving, read()];
+}
+
+/** In the page: `count` more blits, a zoom to `scale`, and the longest gap between frames over its rest. */
+async function restCost({ count, scale }) {
+  const { schedule } = await import('/core/frame.js');
+  const { app, stateOf } = window.__core;
+  const root = stateOf(app.el).root;
+  for (let k = 0; k < count; k += 1) {
+    const at = { x: (k % 25) * 260, y: Math.floor(k / 25) * 180 };
+    app.blit({ type: 'card', ...at, fill: { title: `Card ${k}`, body: 'A body.' } });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  Object.assign(root.camera, { scale });
+  schedule(root);
+  let longest = 0;
+  let last = performance.now();
+  const end = last + 600;
+  await new Promise((resolve) => {
+    const tick = (now) => {
+      longest = Math.max(longest, now - last);
+      last = now;
+      if (now < end) requestAnimationFrame(tick);
+      else resolve();
+    };
+    requestAnimationFrame(tick);
+  });
+  return Math.round(longest);
 }

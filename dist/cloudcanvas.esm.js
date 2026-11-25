@@ -178,6 +178,9 @@ function formatTransform3D(x, y, z = 0, scale = 1) {
   const translate = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, ${z.toFixed(2)}px)`;
   return scale === 1 ? translate : `${translate} scale(${scale.toFixed(4)})`;
 }
+function formatLayoutZoom(x, y, scale) {
+  return `translate(${(x / scale).toFixed(4)}px, ${(y / scale).toFixed(4)}px)`;
+}
 function defaultPort(b) {
   const element = b.el;
   if (!element.style) return false;
@@ -227,6 +230,7 @@ function createRoot(options = {}) {
     loop: null,
     frameCount: 0,
     applied: null,
+    zoomed: false,
     /** States queued for the next write (`dirty`) and read (`measure`) phases. */
     dirty: /* @__PURE__ */ new Set(),
     measure: /* @__PURE__ */ new Set(),
@@ -690,12 +694,10 @@ function mountRoot(state) {
   return root;
 }
 var REFOCUS_MS = 150;
+var LAYOUT_ZOOM_FROM = 1;
 function planePass(root, ctx) {
   if (!ctx.cameraMoved) {
-    if (root.refocusDue) {
-      root.refocusDue = false;
-      root.plane.style.willChange = "";
-    }
+    if (root.refocusDue) restPlane(root);
     return;
   }
   const camera = root.camera;
@@ -706,9 +708,22 @@ function planePass(root, ctx) {
     root.plane.style.transformStyle = flat ? "" : "preserve-3d";
     root.wrote3d = !flat;
   }
+  if (root.zoomed) {
+    root.plane.style.zoom = "";
+    root.zoomed = false;
+  }
   if (root.plane.style.willChange !== "transform") root.plane.style.willChange = "transform";
   root.plane.style.transform = flat ? formatTransform3D(x, y, 0, scale) : `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(",")})`;
   armRefocus(root);
+}
+function restPlane(root) {
+  root.refocusDue = false;
+  root.plane.style.willChange = "";
+  const { x, y, scale } = root.camera;
+  if (root.camera.is3d || !(scale > LAYOUT_ZOOM_FROM)) return;
+  root.plane.style.zoom = String(scale);
+  root.plane.style.transform = formatLayoutZoom(x, y, scale);
+  root.zoomed = true;
 }
 function armRefocus(root) {
   if (typeof setTimeout !== "function") return;

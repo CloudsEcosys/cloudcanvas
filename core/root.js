@@ -9,7 +9,7 @@
 import { Camera } from './camera.js';
 import { CORE_CSS, CORE_STYLE_ID, OVERLAY_ATTR, PLANE_ATTR, injectStyle } from './css.js';
 import { DEFAULT_HOST_RECT, createRoot, measureBlits, paintBlits, schedule } from './frame.js';
-import { formatTransform3D } from './port.js';
+import { formatLayoutZoom, formatTransform3D } from './port.js';
 import { BLIT_ATTR, MAX_DEPTH, ROOT_ATTR, isWithin, parentElementOf, rootOf, stateOf } from './state.js';
 import { runTraits, stopTraits } from './use.js';
 
@@ -46,22 +46,28 @@ export function mountRoot(state) {
 
 /**
  * How long the camera stays still before the plane refocuses (ms). While it moves, the plane is one composited
- * layer (`will-change: transform`), so a pan or zoom stays cheap; once it rests, the hint goes and the browser
- * redraws the plane at the new scale, so text and lines are sharp at any zoom instead of a stretched bitmap.
+ * layer (`will-change: transform`), so a pan or zoom stays cheap; once it rests, the hint goes and the plane redraws
+ * at its scale, so text and lines are sharp at any zoom instead of a stretched bitmap.
  */
 export const REFOCUS_MS = 150;
 
 /**
- * Rewrite the plane's transform on the frames the camera moved. A 3D camera writes the host's perspective and the
- * plane's `preserve-3d` (`root.wrote3d`); a flat one clears only what it wrote, so an author's own perspective stays.
+ * The scale above which a resting flat plane is laid out at its scale (CSS `zoom`) instead of scaled. Some engines
+ * never redraw a transformed layer at a new scale: WebKitGTK drawing on the GPU shows an upscaled bitmap at any
+ * scale above 1, at rest too (a live check on the GPU, 2026-11-24); a plane laid out with `zoom` paints at its real
+ * size there and everywhere. Not below 1: WebKit holds text zoomed under 9 px at 9 px (its minimum logical font
+ * size, which WebKitGTK does not expose), so a plane zoomed out by layout would reflow its text.
+ */
+export const LAYOUT_ZOOM_FROM = 1;
+
+/**
+ * Rewrite the plane's transform on the frames the camera moved; once it rests, refocus it (`restPlane`). A 3D
+ * camera writes the host's perspective and the plane's `preserve-3d` (`root.wrote3d`); a flat one clears only what
+ * it wrote, so an author's own perspective stays.
  */
 function planePass(root, ctx) {
   if (!ctx.cameraMoved) {
-    // The camera has rested: drop the layer hint, so the plane redraws sharp at its scale.
-    if (root.refocusDue) {
-      root.refocusDue = false;
-      root.plane.style.willChange = '';
-    }
+    if (root.refocusDue) restPlane(root);
     return;
   }
   const camera = root.camera;
@@ -72,12 +78,31 @@ function planePass(root, ctx) {
     root.plane.style.transformStyle = flat ? '' : 'preserve-3d';
     root.wrote3d = !flat;
   }
+  // A plane laid out at its scale goes back to being one scaled layer while the camera moves.
+  if (root.zoomed) {
+    root.plane.style.zoom = '';
+    root.zoomed = false;
+  }
   // While it moves, one composited layer keeps a pan or zoom cheap. Written before the transform, which stays last.
   if (root.plane.style.willChange !== 'transform') root.plane.style.willChange = 'transform';
   root.plane.style.transform = flat
     ? formatTransform3D(x, y, 0, scale)
     : `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(',')})`;
   armRefocus(root);
+}
+
+/**
+ * The camera has rested: drop the layer hint, so the plane redraws at its scale; a flat one above
+ * `LAYOUT_ZOOM_FROM` is laid out at it (`zoom`, then its translate, the last write), so it paints at its real size.
+ */
+function restPlane(root) {
+  root.refocusDue = false;
+  root.plane.style.willChange = '';
+  const { x, y, scale } = root.camera;
+  if (root.camera.is3d || !(scale > LAYOUT_ZOOM_FROM)) return;
+  root.plane.style.zoom = String(scale);
+  root.plane.style.transform = formatLayoutZoom(x, y, scale);
+  root.zoomed = true;
 }
 
 /** After `REFOCUS_MS` without a camera move, mark the plane due and ask for a frame; its write phase refocuses. */
