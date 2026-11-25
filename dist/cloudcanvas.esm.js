@@ -684,7 +684,10 @@ function mountRoot(state) {
   const root = createRoot({ host, plane, overlay: adoptOrCreate(host, OVERLAY_ATTR), camera: new Camera() });
   root.hostRect = hostRectOf(host);
   root.demoted = /* @__PURE__ */ new Set();
-  root.hooks.read.add(() => measureBlits(root));
+  root.hooks.read.add(() => {
+    if (root.zoomed < LAYOUT_ZOOM_FROM && root.measure.size) root.recheck = true;
+    measureBlits(root);
+  });
   root.hooks.write.add(() => paintBlits(root));
   root.hooks.write.add((ctx) => planePass(root, ctx));
   if (typeof ResizeObserver === "function") new ResizeObserver(() => {
@@ -697,6 +700,10 @@ function mountRoot(state) {
 var REFOCUS_MS = 150;
 var LAYOUT_ZOOM_FROM = 1;
 function planePass(root, ctx) {
+  if (root.recheck) {
+    root.recheck = false;
+    if (root.zoomed && held(root, root.zoomed)) dropZoom(root);
+  }
   if (!ctx.cameraMoved) {
     if (root.refocusDue) restPlane(root);
     return;
@@ -708,11 +715,7 @@ function planePass(root, ctx) {
     root.plane.style.transformStyle = flat ? "" : "preserve-3d";
     root.wrote3d = !flat;
   }
-  if (root.zoomed && !(flat && camera.scale === root.zoomed)) {
-    root.plane.style.zoom = "";
-    root.zoomed = 0;
-    remeasure(root);
-  }
+  if (root.zoomed && !(flat && camera.scale === root.zoomed)) dropZoom(root);
   if (root.plane.style.willChange !== "transform") root.plane.style.willChange = "transform";
   const { x, y, scale } = camera;
   root.plane.style.transform = !flat ? `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(",")})` : root.zoomed ? formatLayoutZoom(x, y, scale, true) : formatTransform3D(x, y, 0, scale);
@@ -723,35 +726,33 @@ function restPlane(root) {
   root.plane.style.willChange = "";
   const { x, y, scale } = root.camera;
   if (root.camera.is3d || scale === 1) return;
-  const fresh = root.zoomed !== scale;
-  const text = fresh && scale < LAYOUT_ZOOM_FROM ? smallestText(root.plane) : null;
-  const was = text && sizesOf(text);
-  root.plane.style.zoom = scale;
-  root.plane.style.transform = formatLayoutZoom(x, y, scale);
-  if (!fresh) return;
-  if (was && sizesOf(text).some((now, k) => Math.abs(now - was[k]) > 1 / scale + 1)) {
-    root.plane.style.zoom = "";
-    root.plane.style.transform = formatTransform3D(x, y, 0, scale);
-    return;
+  if (root.zoomed !== scale) {
+    if (scale < LAYOUT_ZOOM_FROM && held(root, scale)) return dropZoom(root);
+    root.plane.style.zoom = scale;
+    root.zoomed = scale;
+    remeasure(root);
   }
-  remeasure(root);
-  root.zoomed = scale;
+  root.plane.style.transform = formatLayoutZoom(x, y, scale);
 }
-function smallestText(plane) {
+function dropZoom(root) {
+  const { x, y, scale } = root.camera;
+  root.plane.style.zoom = "";
+  root.plane.style.transform = formatTransform3D(x, y, 0, scale);
+  root.zoomed = 0;
+  remeasure(root);
+}
+function held(root, scale) {
+  const plane = root.plane;
+  const sizes = {};
+  plane.style.zoom = "";
   const walker = document.createTreeWalker(plane, 4);
-  let least = Infinity;
-  let found;
   for (let node; node = walker.nextNode(); ) {
     const el = node.parentElement;
-    const size = el instanceof HTMLElement && node.data.trim() ? parseFloat(getComputedStyle(el).fontSize) : 0;
-    if (size > 0 && size < least && el.offsetHeight) {
-      least = size;
-      found = el;
-    }
+    if (el instanceof HTMLElement && node.data.trim()) sizes[parseFloat(getComputedStyle(el).fontSize)] ??= el;
   }
-  return found;
+  plane.style.zoom = scale;
+  return Object.entries(sizes).some(([size, el]) => parseFloat(getComputedStyle(el).fontSize) > +size + 0.01);
 }
-var sizesOf = (el) => [el.offsetWidth, el.offsetHeight, el.scrollWidth, el.scrollHeight];
 function remeasure(root) {
   for (const element of root.plane.querySelectorAll(`[${BLIT_ATTR}]`)) {
     const state = stateOf(element);

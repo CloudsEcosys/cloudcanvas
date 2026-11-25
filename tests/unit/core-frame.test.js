@@ -125,36 +125,86 @@ test('frame - a pan of a plane laid out at its scale keeps the zoom, moves one l
   assert.ok(!spy.entries.some((entry) => entry.name === 'offsetHeight'), 'the same scale: nothing to measure again');
 });
 
-test('frame - below LAYOUT_ZOOM_FROM a resting plane is laid out at its scale unless its text is held', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { root, card } = scene(t);
+/**
+ * WebKit's hold on zoomed text, as `getComputedStyle` reports it: text of 9 px or more, zoomed under 9 px, is held at
+ * 9 px (its computed size, in its own units, 9 / zoom); text under 9 px never is. happy-dom holds nothing.
+ */
+function holdText(t, root) {
+  const real = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = (element) => {
+    const size = parseFloat(element.style.fontSize) || 16;
+    const zoom = Number(root.plane.style.zoom) || 1;
+    return { fontSize: `${size >= 9 && size * zoom < 9 ? 9 / zoom : size}px` };
+  };
+  t.after(() => { globalThis.getComputedStyle = real; });
+}
+
+/** Rest the camera at `camera`: one moving frame, then the refocus. */
+function rester(t, root) {
   let now = 16;
-  const rest = (camera) => {
+  return (camera) => {
     Object.assign(root.camera, camera);
     root.loop((now += 16));
     t.mock.timers.tick(REFOCUS_MS);
     root.loop((now += 16));
+    return now;
   };
+}
+
+const scaled = (s) => ['', `translate3d(5.00px, 5.00px, 0.00px) scale(${s.toFixed(4)})`, ''];
+
+test('frame - below LAYOUT_ZOOM_FROM a resting plane is laid out at its scale unless its text is held', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { root, card } = scene(t);
+  const rest = rester(t, root);
   rest({ x: 5, y: 5, scale: 1 });
   assert.deepEqual(planeStyle(root), ['', 'translate3d(5.00px, 5.00px, 0.00px)', ''], 'at 1: nothing to lay out');
   rest({ scale: 0.3 });
-  assert.deepEqual(planeStyle(root), ['0.3', 'translate(16.6667px, 16.6667px)', ''], 'nothing reflowed: laid out');
+  assert.deepEqual(planeStyle(root), ['0.3', 'translate(16.6667px, 16.6667px)', ''], 'nothing held: laid out');
   assert.equal(root.zoomed, 0.3);
 
-  // An engine that holds zoomed text at a minimum size: laid out at a zoom below 1, the card's title, its smallest
-  // text, grows from 20 to 80 high.
-  const title = card.el.querySelector('[data-slot="title"]');
-  title.style.fontSize = '12px';
-  const height = () => (root.plane.style.zoom ? 80 : 20);
-  Object.defineProperty(title, 'offsetHeight', { configurable: true, get: height });
-  rest({ scale: 0.5 });
-  assert.deepEqual(planeStyle(root), ['', 'translate3d(5.00px, 5.00px, 0.00px) scale(0.5000)', ''],
-    'text grown under the zoom: taken back in the same frame, the plane stays scaled');
+  // The board QA found: two groups at 14 px, the first in a box of a declared size that never moves. Its computed
+  // size shows the hold, whatever its box does.
+  holdText(t, root);
+  for (const el of card.el.querySelectorAll('[data-slot="title"]')) el.style.fontSize = '14px';
+  rest({ scale: 0.45 });
+  assert.deepEqual(planeStyle(root), scaled(0.45), 'held at 0.45: taken back at once, the plane stays scaled');
   assert.equal(root.zoomed, 0);
 
   rest({ scale: 4, perspective: 1000, rotateX: 20 });
   assert.equal(root.plane.style.zoom, '', 'a tilted plane is never zoomed');
   assert.match(root.plane.style.transform, /^matrix3d\(/);
+});
+
+test('frame - below 1, text under 9 px is never held, but 14 px beside it is: the plane stays scaled', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { root, card, kid } = scene(t);
+  const rest = rester(t, root);
+  holdText(t, root);
+  const title = (b) => b.el.querySelector('[data-slot="title"]');
+  title(card).style.fontSize = '8px';
+  title(kid).style.fontSize = '8px';
+  rest({ x: 5, y: 5, scale: 0.5 });
+  assert.deepEqual(planeStyle(root), ['0.5', 'translate(10.0000px, 10.0000px)', ''], '8 px alone: laid out');
+  title(kid).style.fontSize = '14px';
+  rest({ scale: 0.6 });
+  assert.deepEqual(planeStyle(root), scaled(0.6), '8 and 14 px: the 14 px is held, so the plane stays scaled');
+});
+
+test('frame - a blit added under a zoom kept below 1 is checked again: held text drops the zoom', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { app, root, card, kid } = scene(t);
+  const rest = rester(t, root);
+  holdText(t, root);
+  for (const b of [card, kid]) b.el.querySelector('[data-slot="title"]').style.fontSize = '8px';
+  let now = rest({ x: 5, y: 5, scale: 0.5 });
+  root.loop((now += 16));                // the re-measure after the switch: nothing held
+  assert.equal(root.plane.style.zoom, '0.5');
+  const late = app.blit({ type: 'frame-card', x: 300, y: 10, fill: { title: 'Late' } });
+  late.el.querySelector('[data-slot="title"]').style.fontSize = '14px';
+  root.loop((now += 16));
+  assert.deepEqual(planeStyle(root), scaled(0.5), 'its 14 px text would be held: the plane is scaled again');
+  assert.equal(root.zoomed, 0);
 });
 
 test('frame - the rest frame writes the zoom, the translate last; one frame re-measures, then the root idles', (t) => {

@@ -44,6 +44,13 @@ function registerSuite(launcher) {
     if (ctx.server) await ctx.server.close();
   });
 
+  const groups = [nestedLayout, moveAndView, restAboveOne, panAtZoom, restBelowOne, heldBelowOne, restCostBelowOne,
+    restCostAboveOne];
+  for (const register of groups) register(ctx);
+}
+
+/** Registers: nested blits are laid out where their bounds say, at their declared size. */
+function nestedLayout(ctx) {
   test('core - nested blits are laid out where their bounds say, at their declared size', async () => {
     const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
     await frames(page, 200);
@@ -85,7 +92,10 @@ function registerSuite(launcher) {
     assert.deepEqual(errors, []);
     await page.close();
   });
+}
 
+/** Registers: resting above 1, the plane is laid out at its scale; boxes, sizes and hits stay put. */
+function restAboveOne(ctx) {
   test('core - resting above 1, the plane is laid out at its scale; boxes, sizes and hits stay put', async () => {
     const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
     await frames(page, 200);
@@ -116,7 +126,10 @@ function registerSuite(launcher) {
     assert.deepEqual(errors, []);
     await page.close();
   });
+}
 
+/** Registers: a pan at a resting zoom keeps the plane laid out at its scale; every box moves by the pan. */
+function panAtZoom(ctx) {
   test('core - a pan at a resting zoom keeps the plane laid out at its scale; every box moves by the pan', async () => {
     const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
     await frames(page, 200);
@@ -132,15 +145,19 @@ function registerSuite(launcher) {
     assert.deepEqual(errors, []);
     await page.close();
   });
+}
 
+/** Registers: below 1, the plane is laid out at its scale unless its text is held. */
+function restBelowOne(ctx) {
   // Chromium holds no zoomed text at a minimum size, so HTML is laid out below 1 there too; WebKit does (9 px), which
-  // `clamp` stands in for here: under the zoom every element grows, as clamped text makes it.
-  test('core - below 1, the plane is laid out at its scale unless its smallest text is held', async (t) => {
-    for (const [content, clamp, kept] of [['svg', false, '0.3'], ['html', false, '0.3'], ['html', true, '']]) {
+  // `hold` stands in for here, through `getComputedStyle` as WebKit reports it.
+  test('core - below 1, the plane is laid out at its scale unless its text is held', async (t) => {
+    const cases = [[false, false, '0.3'], [true, false, '0.3'], [true, true, ''], [false, true, '0.3']];
+    for (const [html, hold, kept] of cases) {
       const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
       await frames(page, 200);
-      const result = await page.evaluate(restSmall, { html: content === 'html', clamp, count: 3, scale: 0.3 });
-      const what = `${content}${clamp ? ', clamped' : ''}`;
+      const result = await smallRest(page, { html, hold, count: 3, scale: 0.3 });
+      const what = `${html ? 'html' : 'svg'}${hold ? ', held' : ''}`;
       assert.equal(result.zoom, kept, `${what}: the zoom at rest`);
       result.moving.forEach((box, k) => assertNear(box, result.resting[k], 1, `${what} blit ${k}`));
       t.diagnostic(`${what}: ${kept ? 'laid out' : 'refused'}, the rest pass took ${result.restMs} ms`);
@@ -148,21 +165,44 @@ function registerSuite(launcher) {
       await page.close();
     }
   });
+}
 
-  test('core - the rest of 500 blits at 0.3, laid out and refused (reported, not asserted)', async (t) => {
-    for (const [html, clamp] of [[false, false], [true, false], [true, true]]) {
+/** Registers: below 1 with text held: a board at 0.45, 8 + 14 px at 0.6, a card added under the zoom. */
+function heldBelowOne(ctx) {
+  test('core - below 1 with text held: a board at 0.45, 8 + 14 px at 0.6, a card added under the zoom', async () => {
+    const cases = [[{ title: 14, body: 14 }, 0.45, ''], [{ title: 8, body: 14 }, 0.6, ''],
+      [{ title: 8, body: 8 }, 0.5, '0.5']];
+    for (const [fonts, scale, kept] of cases) {
       const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
       await frames(page, 200);
-      const result = await page.evaluate(restSmall, { html, clamp, count: 500, scale: 0.3 });
-      const what = `500 ${html ? 'HTML cards' : 'SVG blits'}${clamp ? ', clamped' : ''}`;
-      t.diagnostic(`${what} at 0.3: zoom "${result.zoom}", the rest pass took ${result.restMs} ms, `
-        + `the longest frame gap ${result.longest} ms`);
-      assert.equal(result.zoom, clamp ? '' : '0.3');
+      const result = await smallRest(page, { html: true, hold: true, count: 3, scale, fonts });
+      assert.equal(result.zoom, kept, `${fonts.title} + ${fonts.body} px at ${scale}`);
+      if (kept) assert.equal(await page.evaluate(addLate), '', 'a 14 px card added under the zoom drops it');
       assert.deepEqual(errors, []);
       await page.close();
     }
   });
+}
 
+/** Registers: the rest of 500 blits at 0.3, laid out and refused (reported, not asserted). */
+function restCostBelowOne(ctx) {
+  test('core - the rest of 500 blits at 0.3, laid out and refused (reported, not asserted)', async (t) => {
+    for (const [html, hold] of [[false, false], [true, false], [true, true]]) {
+      const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
+      await frames(page, 200);
+      const result = await smallRest(page, { html, hold, count: 500, scale: 0.3 });
+      const what = `500 ${html ? 'HTML cards' : 'SVG blits'}${hold ? ', held' : ''}`;
+      t.diagnostic(`${what} at 0.3: zoom "${result.zoom}", the rest pass took ${result.restMs} ms, `
+        + `the longest frame gap ${result.longest} ms`);
+      assert.equal(result.zoom, hold ? '' : '0.3');
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  });
+}
+
+/** Registers: the rest frame of 500 blits at scale 3 (reported, not asserted). */
+function restCostAboveOne(ctx) {
   test('core - the rest frame of 500 blits at scale 3 (reported, not asserted)', async (t) => {
     const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
     await frames(page, 200);
@@ -172,7 +212,10 @@ function registerSuite(launcher) {
     assert.deepEqual(errors, []);
     await page.close();
   });
+}
 
+/** Registers: a move lands next frame, view() moves the plane, and a settled root idles. */
+function moveAndView(ctx) {
   test('core - a move lands next frame, view() moves the plane, and a settled root idles', async () => {
     const { page, errors } = await openFixturePage(ctx.browser, ctx.server.url, CORE_FIXTURE);
     await frames(page, 200);
@@ -312,53 +355,72 @@ async function panBy(dx) {
 }
 
 
+/** The three page steps of a rest at a small scale (`setUpSmall`, `moveSmall`, `timeRest`) on `page`. */
+async function smallRest(page, { scale, ...setup }) {
+  await page.evaluate(setUpSmall, setup);
+  const moving = await page.evaluate(moveSmall, scale);
+  return { moving, ...(await page.evaluate(timeRest)) };
+}
+
 /**
- * In the page: the fixture's card taken away, `count` blits of SVG (or `html` cards) in its place, the camera to
- * `scale`; the first three boxes moving and at rest, the plane's zoom at rest, how long the rest pass took and the
- * longest gap between frames around it. `clamp`: every element's height grows threefold under a zoom, as WebKit's
- * clamped text makes it.
+ * In the page: the fixture's card taken away, `count` blits of SVG (or `html` cards, their title and body at the
+ * `fonts` given) in its place, kept as `window.__small`. `hold`: zoomed text held as WebKit holds it, as
+ * `getComputedStyle` reports it (9 px or more zoomed under 9 px is held at 9 px; under 9 px never), which Chromium,
+ * holding nothing, does not do by itself.
  */
-async function restSmall({ html, clamp, count, scale }) {
-  const { schedule } = await import('/core/frame.js');
+async function setUpSmall({ html, hold, count, fonts = {} }) {
   const { app, stateOf } = window.__core;
   const root = stateOf(app.el).root;
   window.__core.card.remove();
-  if (clamp) {
-    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true,
-      get() { return height.get.call(this) * (root.plane.style.zoom ? 3 : 1); } });
+  const css = `[data-type="card"] h3 { font-size: ${fonts.title ?? 14}px } `
+    + `[data-type="card"] p { font-size: ${fonts.body ?? 12}px }`;
+  document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+  if (hold) {
+    const real = window.getComputedStyle;
+    window.getComputedStyle = (el, pseudo) => {
+      const [style, zoom] = [real(el, pseudo), Number(root.plane.style.zoom) || 1];
+      const size = parseFloat(style.fontSize);
+      return size >= 9 && size * zoom < 9 ? { fontSize: `${9 / zoom}px` } : style;
+    };
   }
   const svg = '<svg width="200" height="60"><rect width="200" height="60" fill="#1e293b"/>'
     + '<text x="8" y="34" font-size="14" fill="#e2e8f0">Phase 1 · Foundation</text></svg>';
-  const blits = [];
-  for (let k = 0; k < count; k += 1) {
+  const blits = Array.from({ length: count }, (_, k) => {
     const at = { x: 20 + (k % 25) * 220, y: 20 + Math.floor(k / 25) * 90 };
     const b = app.blit(html ? { type: 'card', ...at, fill: { title: `Card ${k}`, body: 'A body.' } } : at);
     if (!html) b.el.innerHTML = svg;
-    blits.push(b);
-  }
-  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    return b;
+  });
+  window.__small = { app, root, blits };
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const boxes = () => blits.slice(0, 3).map((b) => {
+}
+
+/** In the page: the camera to `scale`; the first three boxes two frames into the move. */
+async function moveSmall(scale) {
+  const { schedule } = await import('/core/frame.js');
+  const { root, blits } = window.__small;
+  Object.assign(root.camera, { x: 10, y: 10, scale });
+  schedule(root);
+  for (let k = 0; k < 2; k += 1) await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  return blits.slice(0, 3).map((b) => {
     const r = b.el.getBoundingClientRect();
     return [r.x, r.y, r.width, r.height];
   });
-  Object.assign(root.camera, { x: 10, y: 10, scale });
-  schedule(root);
-  await frame();
-  await frame();
-  const moving = boxes();
-  const pass = root.hooks.write;
-  let restMs = 0;
-  const timed = (fn) => (ctx) => {
-    const start = performance.now();
-    fn(ctx);
-    restMs = Math.max(restMs, performance.now() - start);
-  };
-  const passes = Array.from(pass);
-  pass.clear();
-  for (const fn of passes) pass.add(timed(fn));
-  let [longest, last] = [0, performance.now()];
+}
+
+/** In the page: the rest timed (the write passes' longest, the longest frame gap over 600 ms); the zoom and boxes. */
+async function timeRest() {
+  const { root, blits } = window.__small;
+  let [restMs, longest, last] = [0, 0, performance.now()];
+  const passes = Array.from(root.hooks.write);
+  root.hooks.write.clear();
+  for (const fn of passes) {
+    root.hooks.write.add((ctx) => {
+      const start = performance.now();
+      fn(ctx);
+      restMs = Math.max(restMs, performance.now() - start);
+    });
+  }
   const end = last + 600;
   await new Promise((resolve) => {
     const tick = (now) => {
@@ -368,6 +430,18 @@ async function restSmall({ html, clamp, count, scale }) {
     };
     requestAnimationFrame(tick);
   });
-  return { zoom: root.plane.style.zoom, moving, resting: boxes(), restMs: Math.round(restMs * 10) / 10,
-    longest: Math.round(longest) };
+  const resting = blits.slice(0, 3).map((b) => {
+    const r = b.el.getBoundingClientRect();
+    return [r.x, r.y, r.width, r.height];
+  });
+  return { zoom: root.plane.style.zoom, resting, restMs: Math.round(restMs * 10) / 10, longest: Math.round(longest) };
+}
+
+/** In the page: under a zoom kept below 1, one more card whose 14 px title would be held; the zoom three frames on. */
+async function addLate() {
+  const { app, root } = window.__small;
+  const late = app.blit({ type: 'card', x: 600, y: 20, fill: { title: 'Late', body: 'A body.' } });
+  late.el.querySelector('h3').style.fontSize = '14px';
+  for (let k = 0; k < 3; k += 1) await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  return root.plane.style.zoom;
 }

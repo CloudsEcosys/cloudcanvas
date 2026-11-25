@@ -43,7 +43,7 @@ string. Any function `(b, ctx) => void` can replace it.
 definitions, the tilt about the host's centre. A flat camera writes `translate3d(...) scale(...)` on the plane
 while it zooms; at rest the plane is laid out at its scale instead (`zoom` and a translate in its own units), and
 stays so while it is only panned, so it paints at its real size in engines that never redraw a scaled layer (below
-1 only when its smallest HTML text keeps its box under the zoom);
+1 only while none of its HTML text is held at a minimum size under the zoom, checked again as blits change);
 a 3D one writes `matrix3d(view())` there and the perspective on the host (a flat one leaves the host's own alone),
 and a host resize re-reads the box the tilt is centred on. `project` and `unproject` map canvas points to host
 pixels and back through the same matrices, so pointer input keeps landing on the canvas plane.

@@ -17,11 +17,13 @@ records the migration surface, not the commit history.
   Chromium and WebKitGTK. Text with `line-height: normal` takes its line boxes from the font at the size laid out,
   so what flows under it may move by up to one layout px at rest; an explicit line height moves nothing. Every
   blit is measured again the frame after each switch, so its bounds follow what is drawn. Below 1 the zoom is kept
-  only if the plane's smallest HTML text keeps its box under it: WebKit holds zoomed text at 9 px at least (its
-  minimum logical font size, which WebKitGTK does not expose), which would reflow it. The check reads that one
-  element before and after the zoom in the same frame and takes the zoom back before anything is painted; SVG text
+  only if none of the plane's HTML text is held under it: WebKit holds zoomed text of 9 px or more at 9 px (its
+  minimum logical font size, which WebKitGTK does not expose), which would reflow it, and never text under 9 px. For
+  each font size on the plane, one element's computed size with the zoom is checked against its size without it,
+  in the same frame, and the zoom is taken back before anything is painted; only style is computed, no layout. The
+  check runs again whenever a blit is measured while the plane is laid out below 1 (one added or changed). SVG text
   is never held, so a plane of SVG is drawn at its true small size. Below 1 a rest pass costs a walk of the plane's
-  text (13 ms for 500 refused HTML cards in WebKitGTK on the GPU).
+  text (6 ms for 500 refused HTML cards in WebKitGTK on the GPU).
 
 ## 0.7.1
 
