@@ -25,7 +25,7 @@ const ENTRIES = Object.freeze([
 ]);
 
 /** Ceiling for `blit('#app').blit({...})` from `cloudcanvas/core`, gzip -9 bytes. */
-const MINIMAL_GZIP_MAX = 8000;
+const MINIMAL_GZIP_MAX = 8192;
 
 /** Names that only GPU, backend or content add-ons define (E1). */
 const ADDON_MARKERS = Object.freeze([

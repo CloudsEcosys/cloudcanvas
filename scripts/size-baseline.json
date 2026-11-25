@@ -1,23 +1,23 @@
 {
   "full": {
-    "min": 20580,
-    "gzip": 8073
+    "min": 21641,
+    "gzip": 8416
   },
   "minimal": {
-    "min": 19796,
-    "gzip": 7842
+    "min": 20857,
+    "gzip": 8188
   },
   "bare": {
     "min": 0,
     "gzip": 20
   },
   "core": {
-    "min": 20580,
-    "gzip": 8074
+    "min": 21641,
+    "gzip": 8415
   },
   "kernel": {
-    "min": 21265,
-    "gzip": 8401
+    "min": 22324,
+    "gzip": 8745
   },
   "log": {
     "min": 875,
