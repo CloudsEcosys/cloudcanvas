@@ -168,3 +168,19 @@ test('camera 3D - a tilted root writes matrix3d on the plane and the perspective
   assert.equal(root.plane.style.transformStyle, '');
   assert.equal(host.style.perspective, '');
 });
+
+test('camera 3D - rotateZ turns the board in its plane about the host centre; an eye pivot tilts about the viewer', () => {
+  const host = { width: 800, height: 600 };
+  const near = (a, b, label) => assert.ok(Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6, `${label}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+  const turned = new Camera({ rotateZ: 90 });
+  assert.ok(turned.is3d, 'a turn alone makes the view 3D');
+  near(turned.project(400, 300, host), { x: 400, y: 300 }, 'the centre stays put');
+  near(turned.project(500, 300, host), { x: 400, y: 400 }, 'a point right of centre turns clockwise to below it');
+
+  const [centre, eye] = ['centre', 'eye'].map((pivot) => new Camera({ perspective: 1000, rotateX: 40, rotateZ: 30, pivot }));
+  near(centre.unproject(400, 300, host), { x: 400, y: 300 }, 'a centre pivot keeps the board point under the host centre');
+  const ahead = eye.unproject(400, 300, host);
+  assert.ok(ahead && Math.hypot(ahead.x - 400, ahead.y - 300) > 100, 'an eye pivot looks across the board, away from the centre point');
+  near(eye.project(ahead.x, ahead.y, host), { x: 400, y: 300 }, 'project inverts unproject about the eye');
+  assert.equal(new Camera({ pivot: 'elsewhere' }).pivot, 'centre', 'an unknown pivot is the centre');
+});

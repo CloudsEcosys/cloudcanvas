@@ -106,3 +106,6 @@ function clearTheme(style) {
   }
   for (const name of names) style.removeProperty(name);
 }
+
+/** Add Custom exposed Style Modification Factory 'hook' for real-time client side 
+ * assignable style creation and generation with configurable 'persistence' **/

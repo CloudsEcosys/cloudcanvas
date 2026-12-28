@@ -278,10 +278,10 @@ function runFrame(root, dt = 1) {
   root.frameCount += 1;
 }
 function syncCamera(root) {
-  const { x, y, scale, perspective, rotateX, rotateY } = root.camera;
-  const a = root.applied;
-  if (a && a.x === x && a.y === y && a.scale === scale && a.perspective === perspective && a.rotateX === rotateX && a.rotateY === rotateY) return false;
-  root.applied = { x, y, scale, perspective, rotateX, rotateY };
+  const c = root.camera;
+  const now = [c.x, c.y, c.scale, c.perspective, c.rotateX, c.rotateY, c.rotateZ, c.pivot];
+  if (root.applied && now.every((value, index) => value === root.applied[index])) return false;
+  root.applied = now;
   return true;
 }
 function drain(queue, fn) {
@@ -357,11 +357,12 @@ function multiply(a, b) {
   return out;
 }
 var translation = (x, y, z = 0) => Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1);
-function rotation(rx, ry) {
-  const [a, b] = [rx * Math.PI / 180, ry * Math.PI / 180];
+function rotation(rx, ry, rz) {
+  const [a, b, c] = [rx, ry, rz].map((deg) => deg * Math.PI / 180);
   const x = Float64Array.of(1, 0, 0, 0, 0, Math.cos(a), Math.sin(a), 0, 0, -Math.sin(a), Math.cos(a), 0, 0, 0, 0, 1);
   const y = Float64Array.of(Math.cos(b), 0, -Math.sin(b), 0, 0, 1, 0, 0, Math.sin(b), 0, Math.cos(b), 0, 0, 0, 0, 1);
-  return multiply(x, y);
+  const z = Float64Array.of(Math.cos(c), Math.sin(c), 0, 0, -Math.sin(c), Math.cos(c), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+  return multiply(multiply(x, y), z);
 }
 var Camera = class {
   constructor(options = {}) {
@@ -373,10 +374,12 @@ var Camera = class {
     this.perspective = Number(options.perspective) > 0 ? Number(options.perspective) : null;
     this.rotateX = Number(options.rotateX) || 0;
     this.rotateY = Number(options.rotateY) || 0;
+    this.rotateZ = Number(options.rotateZ) || 0;
+    this.pivot = options.pivot === "eye" ? "eye" : "centre";
   }
   /** Whether the view is 3D: seen through a perspective, or tilted. */
   get is3d() {
-    return this.perspective !== null || this.rotateX !== 0 || this.rotateY !== 0;
+    return this.perspective !== null || Boolean(this.rotateX || this.rotateY || this.rotateZ);
   }
   /** A scale held inside `[minScale, maxScale]`. */
   clamp(scale) {
@@ -442,12 +445,18 @@ var Camera = class {
     const s = this.scale;
     return Float64Array.of(s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, this.x, this.y, 0, 1);
   }
-  /** Canvas to host pixels (z toward the viewer): the tilt about the host's centre over the flat view. */
+  /**
+   * Canvas to host pixels (z toward the viewer): over the flat view, the turn and tilt about the pivot. The eye sits
+   * `perspective` px in front of the host's centre, so an eye pivot turns the board about the viewer (a flat camera
+   * has no eye and tilts about the centre). The board's own turn, about its normal, is the same about either.
+   */
   view(hostRect = {}) {
-    if (this.rotateX === 0 && this.rotateY === 0) return this.matrix;
+    if (!(this.rotateX || this.rotateY || this.rotateZ)) return this.matrix;
     const cx = (hostRect.width || 800) / 2;
     const cy = (hostRect.height || 600) / 2;
-    return multiply(multiply(translation(cx, cy), multiply(rotation(this.rotateX, this.rotateY), translation(-cx, -cy))), this.matrix);
+    const cz = this.pivot === "eye" && this.perspective ? this.perspective : 0;
+    const turn = rotation(this.rotateX, this.rotateY, this.rotateZ);
+    return multiply(multiply(translation(cx, cy, cz), multiply(turn, translation(-cx, -cy, -cz))), this.matrix);
   }
   /** `view` through the perspective about the host's centre: host pixels in homogeneous form. */
   projected(hostRect = {}) {
@@ -682,14 +691,17 @@ function mountRoot(state) {
   host.setAttribute(ROOT_ATTR, "");
   const plane = adoptOrCreate(host, PLANE_ATTR);
   const root = createRoot({ host, plane, overlay: adoptOrCreate(host, OVERLAY_ATTR), camera: new Camera() });
-  root.hostRect = hostRectOf(host);
+  const rect = host.getBoundingClientRect();
+  root.hostRect = rect.width > 0 && rect.height > 0 ? rect : DEFAULT_HOST_RECT;
   root.demoted = /* @__PURE__ */ new Set();
   root.hooks.read.add(() => {
-    if (root.zoomed < LAYOUT_ZOOM_FROM && root.measure.size) root.recheck = true;
+    if (root.measure.size && root.zoomed && root.zoomed < LAYOUT_ZOOM_FROM) root.recheck = true;
     measureBlits(root);
   });
-  root.hooks.write.add(() => paintBlits(root));
-  root.hooks.write.add((ctx) => planePass(root, ctx));
+  root.hooks.write.add((ctx) => {
+    paintBlits(root);
+    planePass(root, ctx);
+  });
   if (typeof ResizeObserver === "function") new ResizeObserver(() => {
     root.applied = null;
     schedule(root);
@@ -699,59 +711,50 @@ function mountRoot(state) {
 }
 var REFOCUS_MS = 150;
 var LAYOUT_ZOOM_FROM = 1;
-function planePass(root, ctx) {
-  if (root.recheck) {
+function planePass(root, { camera, cameraMoved, hostRect }) {
+  const { x, y, scale, is3d } = camera;
+  const style = root.plane.style;
+  let zoom = root.zoomed;
+  if (cameraMoved) {
+    if (is3d || root.wrote3d) {
+      root.host.style.perspective = camera.perspective ? `${camera.perspective}px` : "";
+      style.transformStyle = is3d ? "preserve-3d" : "";
+      root.wrote3d = is3d;
+    }
+    if (is3d || zoom !== scale) zoom = 0;
+    style.willChange = "transform";
+    armRefocus(root);
+  } else if (root.refocusDue) {
+    root.refocusDue = false;
+    style.willChange = "";
+    if (!is3d && scale !== 1) zoom = scale;
+  } else if (!root.recheck) return;
+  if (root.recheck || zoom !== root.zoomed) {
     root.recheck = false;
-    if (root.zoomed && held(root, root.zoomed)) dropZoom(root);
+    if (zoom && zoom < LAYOUT_ZOOM_FROM && held(root, zoom)) zoom = 0;
+    style.zoom = zoom || "";
+    if (zoom !== root.zoomed) {
+      root.zoomed = zoom;
+      remeasure(root);
+    }
   }
-  if (!ctx.cameraMoved) {
-    if (root.refocusDue) restPlane(root);
-    return;
-  }
-  const camera = root.camera;
-  const flat = !camera.is3d;
-  if (!flat || root.wrote3d) {
-    root.host.style.perspective = camera.perspective ? `${camera.perspective}px` : "";
-    root.plane.style.transformStyle = flat ? "" : "preserve-3d";
-    root.wrote3d = !flat;
-  }
-  if (root.zoomed && !(flat && camera.scale === root.zoomed)) dropZoom(root);
-  if (root.plane.style.willChange !== "transform") root.plane.style.willChange = "transform";
-  const { x, y, scale } = camera;
-  root.plane.style.transform = !flat ? `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(",")})` : root.zoomed ? formatLayoutZoom(x, y, scale, true) : formatTransform3D(x, y, 0, scale);
-  armRefocus(root);
-}
-function restPlane(root) {
-  root.refocusDue = false;
-  root.plane.style.willChange = "";
-  const { x, y, scale } = root.camera;
-  if (root.camera.is3d || scale === 1) return;
-  if (root.zoomed !== scale) {
-    if (scale < LAYOUT_ZOOM_FROM && held(root, scale)) return dropZoom(root);
-    root.plane.style.zoom = scale;
-    root.zoomed = scale;
-    remeasure(root);
-  }
-  root.plane.style.transform = formatLayoutZoom(x, y, scale);
-}
-function dropZoom(root) {
-  const { x, y, scale } = root.camera;
-  root.plane.style.zoom = "";
-  root.plane.style.transform = formatTransform3D(x, y, 0, scale);
-  root.zoomed = 0;
-  remeasure(root);
+  style.transform = is3d ? `matrix3d(${Array.from(camera.view(hostRect), (n) => +n.toFixed(6)).join(",")})` : zoom ? formatLayoutZoom(x, y, scale, cameraMoved) : formatTransform3D(x, y, 0, scale);
 }
 function held(root, scale) {
   const plane = root.plane;
-  const sizes = {};
+  const sizes = /* @__PURE__ */ new Map();
   plane.style.zoom = "";
-  const walker = document.createTreeWalker(plane, 4);
+  const fontSize = (el) => parseFloat(getComputedStyle(el).fontSize);
+  const walker = document.createTreeWalker(root.view ?? plane, 4);
   for (let node; node = walker.nextNode(); ) {
     const el = node.parentElement;
-    if (el instanceof HTMLElement && node.data.trim()) sizes[parseFloat(getComputedStyle(el).fontSize)] ??= el;
+    if (el instanceof HTMLElement && node.data.trim() && (el.checkVisibility?.() ?? getComputedStyle(el).display !== "none") && !el.closest("[hidden]")) {
+      sizes.set(fontSize(el), el);
+    }
   }
   plane.style.zoom = scale;
-  return Object.entries(sizes).some(([size, el]) => parseFloat(getComputedStyle(el).fontSize) > +size + 0.01);
+  for (const [size, el] of sizes) if (fontSize(el) > size + 0.01) return true;
+  return false;
 }
 function remeasure(root) {
   for (const element of root.plane.querySelectorAll(`[${BLIT_ATTR}]`)) {
@@ -769,10 +772,6 @@ function armRefocus(root) {
     schedule(root);
   }, REFOCUS_MS);
 }
-function hostRectOf(host) {
-  const rect = host.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0 ? rect : DEFAULT_HOST_RECT;
-}
 function attachBlit(state) {
   const root = rootOf(state);
   if (parentElementOf(state.el) === root.host && state.el.parentElement !== root.plane) root.plane.appendChild(state.el);
@@ -786,7 +785,7 @@ function attachBlit(state) {
 function heldRootOf(element) {
   let node = element;
   for (let depth = 0; node && !stateOf(node)?.root && depth < MAX_DEPTH; depth += 1) node = parentElementOf(node);
-  return node ? stateOf(node)?.root ?? null : null;
+  return stateOf(node)?.root ?? null;
 }
 function releaseBlits(root, element) {
   for (const each of [element, ...element.querySelectorAll(`[${BLIT_ATTR}]`)]) {
@@ -797,9 +796,10 @@ function releaseBlits(root, element) {
     root.measure.delete(state);
     if (state) stopTraits(state);
   }
-  if (!element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_COMMENT).nextNode()) return;
-  const parked = Array.from(root.ids.values()).filter((indexed) => !indexed.isConnected && isWithin(element, indexed));
-  for (const indexed of parked) unindexBlit(root, indexed);
+  if (!element.ownerDocument.createTreeWalker(element, 128).nextNode()) return;
+  for (const indexed of root.ids.values()) {
+    if (!indexed.isConnected && isWithin(element, indexed)) unindexBlit(root, indexed);
+  }
 }
 function indexBlit(root, element, id = element.id) {
   unindexBlit(root, element);
@@ -820,6 +820,7 @@ function setViewRoot(root, element) {
   const next = element && element !== root.host ? element : null;
   if (next === root.view) return false;
   root.view = next;
+  if (root.zoomed && root.zoomed < LAYOUT_ZOOM_FROM) root.recheck = true;
   root.chain = next ? /* @__PURE__ */ new Set() : null;
   for (let node = next, depth = 0; node && depth < MAX_DEPTH; depth += 1, node = parentElementOf(node)) root.chain.add(node);
   return true;

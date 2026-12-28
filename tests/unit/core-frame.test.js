@@ -133,8 +133,11 @@ function holdText(t, root) {
   const real = globalThis.getComputedStyle;
   globalThis.getComputedStyle = (element) => {
     const size = parseFloat(element.style.fontSize) || 16;
-    const zoom = Number(root.plane.style.zoom) || 1;
-    return { fontSize: `${size >= 9 && size * zoom < 9 ? 9 / zoom : size}px` };
+    // A box outside layout can keep its unzoomed computed size in WebKit.
+    const display = real(element).display;
+    const hidden = element.closest('[hidden]') || display === 'none';
+    const zoom = hidden ? 1 : Number(root.plane.style.zoom) || 1;
+    return { display, fontSize: `${size >= 9 && size * zoom < 9 ? 9 / zoom : size}px` };
   };
   t.after(() => { globalThis.getComputedStyle = real; });
 }
@@ -189,6 +192,47 @@ test('frame - below 1, text under 9 px is never held, but 14 px beside it is: th
   title(kid).style.fontSize = '14px';
   rest({ scale: 0.6 });
   assert.deepEqual(planeStyle(root), scaled(0.6), '8 and 14 px: the 14 px is held, so the plane stays scaled');
+});
+
+test('frame - demoted worlds and hidden slots cannot mask visible text of the same size', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { app, root, card } = scene(t);
+  const world = app.blit({ type: 'frame-card', fill: { title: 'Visible' } });
+  app.root = world;
+  assert.ok(card.el.hidden);
+  for (const title of root.plane.querySelectorAll('h3')) title.style.fontSize = '15px';
+  const title = world.el.querySelector('h3');
+  const hidden = title.cloneNode(true);
+  hidden.style.display = 'none';
+  title.before(hidden);
+  const concealed = title.cloneNode(true);
+  concealed.hidden = true;
+  title.after(hidden.cloneNode(true), concealed);
+  holdText(t, root);
+  const rest = rester(t, root);
+  rest({ x: 5, y: 5, scale: 0.445 });
+  assert.deepEqual(planeStyle(root), scaled(0.445), 'the visible 15 px text would be held');
+  rest({ scale: 0.6 });
+  assert.equal(root.plane.style.zoom, '0.6', '15 px at 0.6 is not held');
+  for (const slot of world.el.querySelectorAll('h3')) slot.checkVisibility = undefined;
+  rest({ scale: 0.45 });
+  assert.deepEqual(planeStyle(root), scaled(0.45), 'the visibility fallback also skips hidden samples');
+});
+
+test('frame - promoting a view at a settled zoom checks its text without a camera move or resize', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { app, root, card, kid } = scene(t);
+  card.el.querySelector('h3').style.fontSize = '15px';
+  kid.el.querySelector('h3').style.fontSize = '8px';
+  app.root = kid;
+  holdText(t, root);
+  const now = rester(t, root)({ x: 5, y: 5, scale: 0.445 });
+  root.loop(now + 16);
+  assert.equal(root.plane.style.zoom, '0.445', 'only the 8 px view participates');
+  app.root = card;
+  assert.equal(root.measure.size, 0);
+  root.loop(now + 32);
+  assert.deepEqual(planeStyle(root), scaled(0.445), 'the newly promoted 15 px view drops layout zoom');
 });
 
 test('frame - a blit added under a zoom kept below 1 is checked again: held text drops the zoom', (t) => {

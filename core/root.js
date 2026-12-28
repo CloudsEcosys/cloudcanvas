@@ -31,16 +31,16 @@ export function mountRoot(state) {
 
   const plane = adoptOrCreate(host, PLANE_ATTR);
   const root = createRoot({ host, plane, overlay: adoptOrCreate(host, OVERLAY_ATTR), camera: new Camera() });
-  root.hostRect = hostRectOf(host);
+  const rect = host.getBoundingClientRect();
+  root.hostRect = rect.width > 0 && rect.height > 0 ? rect : DEFAULT_HOST_RECT;
   root.demoted = new Set();
   // The root's own passes, registered before any hook: measure first, paint first, then the camera transform.
   root.hooks.read.add(() => {
     // What is measured while the plane is laid out below 1 (a blit added or changed) may hold text: check it again.
-    if (root.zoomed < LAYOUT_ZOOM_FROM && root.measure.size) root.recheck = true;     // planePass: not when 0
+    if (root.measure.size && root.zoomed && root.zoomed < LAYOUT_ZOOM_FROM) root.recheck = true;
     measureBlits(root);
   });
-  root.hooks.write.add(() => paintBlits(root));
-  root.hooks.write.add((ctx) => planePass(root, ctx));
+  root.hooks.write.add((ctx) => { paintBlits(root); planePass(root, ctx); });
   // The tilt is about the host's centre: a resize re-reads the box next frame, as a camera move does.
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { root.applied = null; schedule(root); }).observe(host);
 
@@ -62,91 +62,73 @@ export const REFOCUS_MS = 150;
  * there and everywhere. Above `LAYOUT_ZOOM_FROM` that is always safe. Below it an engine may hold zoomed text at a
  * minimum size (WebKit: 9 px, its minimum logical font size, not exposed by WebKitGTK), which reflows it; so below it
  * the plane keeps the zoom only while none of its HTML text is held (`held`), checked at each rest and again whenever a
- * blit is measured under the zoom (one added or changed); else it stays scaled.
+ * blit is measured or a view promoted under the zoom; else it stays scaled.
  */
 export const LAYOUT_ZOOM_FROM = 1;
 
 /**
- * Rewrite the plane's transform on the frames the camera moved; once it rests, refocus it (`restPlane`). A 3D
+ * Rewrite the plane's transform on the frames the camera moved; once it rests, refocus it. A 3D
  * camera writes the host's perspective and the plane's `preserve-3d` (`root.wrote3d`); a flat one clears only what
  * it wrote, so an author's own perspective stays.
  */
-function planePass(root, ctx) {
-  if (root.recheck) {
+function planePass(root, { camera, cameraMoved, hostRect }) {
+  const { x, y, scale, is3d } = camera;
+  const style = root.plane.style;
+  let zoom = root.zoomed;
+  if (cameraMoved) {
+    if (is3d || root.wrote3d) {
+      root.host.style.perspective = camera.perspective ? `${camera.perspective}px` : '';
+      style.transformStyle = is3d ? 'preserve-3d' : '';
+      root.wrote3d = is3d;
+    }
+    // A pan can keep the existing layout zoom. A tilt or scale change cannot.
+    if (is3d || zoom !== scale) zoom = 0;
+    style.willChange = 'transform';
+    armRefocus(root);
+  } else if (root.refocusDue) {
+    root.refocusDue = false;
+    style.willChange = '';
+    if (!is3d && scale !== 1) zoom = scale;
+  } else if (!root.recheck) return;
+
+  // Only remeasure when the effective layout zoom actually changes.
+  if (root.recheck || zoom !== root.zoomed) {
     root.recheck = false;
-    if (root.zoomed && held(root, root.zoomed)) dropZoom(root);
+    if (zoom && zoom < LAYOUT_ZOOM_FROM && held(root, zoom)) zoom = 0;
+    style.zoom = zoom || '';
+    if (zoom !== root.zoomed) {
+      root.zoomed = zoom;
+      remeasure(root);
+    }
   }
-  if (!ctx.cameraMoved) {
-    if (root.refocusDue) restPlane(root);
-    return;
-  }
-  const camera = root.camera;
-  const flat = !camera.is3d;
-  if (!flat || root.wrote3d) {
-    root.host.style.perspective = camera.perspective ? `${camera.perspective}px` : '';
-    root.plane.style.transformStyle = flat ? '' : 'preserve-3d';
-    root.wrote3d = !flat;
-  }
-  // A plane laid out at its scale stays so while only x and y change (a pan moves it as one layer, drawn at its real
-  // size); a new scale or a tilt makes it one scaled layer again until it rests.
-  if (root.zoomed && !(flat && camera.scale === root.zoomed)) dropZoom(root);
-  // While it moves, one composited layer keeps a pan or zoom cheap. Written before the transform, which stays last.
-  if (root.plane.style.willChange !== 'transform') root.plane.style.willChange = 'transform';
-  // The tilt's matrix, a pan of the plane laid out at its scale, or one scaled layer.
-  const { x, y, scale } = camera;
-  root.plane.style.transform = !flat
-    ? `matrix3d(${Array.from(camera.view(ctx.hostRect), (n) => +n.toFixed(6)).join(',')})`
-    : root.zoomed ? formatLayoutZoom(x, y, scale, true) : formatTransform3D(x, y, 0, scale);
-  armRefocus(root);
-}
-
-/**
- * The camera has rested: drop the layer hint, so the plane redraws at its scale; a flat one is laid out at it (`zoom`,
- * then its translate, the last write), so it paints at its real size, below `LAYOUT_ZOOM_FROM` only when that holds
- * none of its text. `root.zoomed` is the scale it is laid out at (0: none); every blit is measured again when that
- * changes.
- */
-function restPlane(root) {
-  root.refocusDue = false;
-  root.plane.style.willChange = '';
-  const { x, y, scale } = root.camera;
-  if (root.camera.is3d || scale === 1) return;
-  if (root.zoomed !== scale) {                   // else a pan left it laid out at this scale already
-    // Below 1, checked before anything is painted: a plane whose text the zoom would hold stays scaled.
-    if (scale < LAYOUT_ZOOM_FROM && held(root, scale)) return dropZoom(root);
-    root.plane.style.zoom = scale;
-    root.zoomed = scale;
-    remeasure(root);
-  }
-  root.plane.style.transform = formatLayoutZoom(x, y, scale);
-}
-
-/** The plane scaled as one layer again, no longer laid out at a scale, and every blit measured again. */
-function dropZoom(root) {
-  const { x, y, scale } = root.camera;
-  root.plane.style.zoom = '';
-  root.plane.style.transform = formatTransform3D(x, y, 0, scale);
-  root.zoomed = 0;
-  remeasure(root);
+  style.transform = is3d
+    ? `matrix3d(${Array.from(camera.view(hostRect), (n) => +n.toFixed(6)).join(',')})`
+    : zoom ? formatLayoutZoom(x, y, scale, cameraMoved) : formatTransform3D(x, y, 0, scale);
 }
 
 /**
  * Whether laying the plane out at `scale` holds any of its HTML text at a minimum size (WebKit holds text zoomed under
- * 9 px at 9 px, unless its own size is under 9 px): for each font size on the plane, one element's computed size at
+ * 9 px at 9 px, unless its own size is under 9 px): for each visible font size in the view, compare one sample at
  * the zoom against its size without it, so a held group is found whichever box it sits in. Only style is computed,
  * no layout; it leaves the plane at that zoom. SVG text is never held.
  */
 function held(root, scale) {
   const plane = root.plane;
-  const sizes = {};                               // font size -> the first element of that size
+  const sizes = new Map();
   plane.style.zoom = '';
-  const walker = document.createTreeWalker(plane, 4);     // NodeFilter.SHOW_TEXT
+  const fontSize = (el) => parseFloat(getComputedStyle(el).fontSize);
+  const walker = document.createTreeWalker(root.view ?? plane, 4);     // NodeFilter.SHOW_TEXT
   for (let node; (node = walker.nextNode());) {
     const el = node.parentElement;
-    if (el instanceof HTMLElement && node.data.trim()) sizes[parseFloat(getComputedStyle(el).fontSize)] ??= el;
+    // Hidden text can retain its old computed size when the plane zoom changes.
+    if (el instanceof HTMLElement && node.data.trim()
+      && (el.checkVisibility?.() ?? getComputedStyle(el).display !== 'none') && !el.closest('[hidden]')) {
+      sizes.set(fontSize(el), el);
+    }
   }
   plane.style.zoom = scale;
-  return Object.entries(sizes).some(([size, el]) => parseFloat(getComputedStyle(el).fontSize) > +size + 0.01);
+  for (const [size, el] of sizes) if (fontSize(el) > size + 0.01) return true;
+  return false;
 }
 
 /**
@@ -172,12 +154,6 @@ function armRefocus(root) {
   }, REFOCUS_MS);
 }
 
-/** The host's client box, or the default framing box without one. */
-function hostRectOf(host) {
-  const rect = host.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0 ? rect : DEFAULT_HOST_RECT;
-}
-
 /** Join the root the element sits under; a top-level element moves onto the plane. Its traits start here. */
 export function attachBlit(state) {
   const root = rootOf(state);
@@ -194,7 +170,7 @@ export function attachBlit(state) {
 export function heldRootOf(element) {
   let node = element;
   for (let depth = 0; node && !stateOf(node)?.root && depth < MAX_DEPTH; depth += 1) node = parentElementOf(node);
-  return node ? stateOf(node)?.root ?? null : null;
+  return stateOf(node)?.root ?? null;
 }
 
 /** Take `element` and every blit inside it, parked ones included, out of the root's frame, traits and index. */
@@ -208,9 +184,10 @@ export function releaseBlits(root, element) {
     if (state) stopTraits(state);
   }
   // A parked blit hangs behind an anchor comment: no comment inside, nothing parked inside.
-  if (!element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_COMMENT).nextNode()) return;
-  const parked = Array.from(root.ids.values()).filter((indexed) => !indexed.isConnected && isWithin(element, indexed));
-  for (const indexed of parked) unindexBlit(root, indexed);
+  if (!element.ownerDocument.createTreeWalker(element, 128).nextNode()) return;   // NodeFilter.SHOW_COMMENT
+  for (const indexed of root.ids.values()) {
+    if (!indexed.isConnected && isWithin(element, indexed)) unindexBlit(root, indexed);
+  }
 }
 
 /** Index blit `element` under `id` (its own by default), replacing any entry it had; no id, no entry. */
@@ -239,6 +216,7 @@ export function setViewRoot(root, element) {
   const next = element && element !== root.host ? element : null;
   if (next === root.view) return false;
   root.view = next;
+  if (root.zoomed && root.zoomed < LAYOUT_ZOOM_FROM) root.recheck = true;
   root.chain = next ? new Set() : null;
   for (let node = next, depth = 0; node && depth < MAX_DEPTH; depth += 1, node = parentElementOf(node)) root.chain.add(node);
   return true;

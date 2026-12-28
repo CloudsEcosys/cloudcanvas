@@ -1,8 +1,10 @@
 /**
  * Written by Richard Christopher, Copyright 2026 NeoTec, LLC
  *
- * The camera: pan, zoom and the fit behind `view()`. Every move snaps. Flat by default; `perspective` (px) and
- * `rotateX` / `rotateY` (degrees, about the host's centre) make it 3D, with CSS's own definitions, so the one
+ * The camera: pan, zoom and the fit behind `view()`. Every move snaps. Flat by default; `perspective` (px),
+ * `rotateZ` (degrees: the board turned in its own plane about the host's centre) and `rotateX` / `rotateY`
+ * (degrees, about the `pivot`: the host's centre on the board, or the viewer's eye) make it 3D, with CSS's own
+ * definitions, so the one
  * `view()` matrix is both the plane's `matrix3d` and - through `projected()` - what a GPU pass draws with, so
  * a DOM blit and a GPU blit at the same depth land on the same pixels. `unproject` takes a host point back to the
  * canvas plane through the tilt. Eased moves are the motion add-on's (`../addons/motion.js`).
@@ -51,12 +53,13 @@ export function multiply(a, b) {
 /** A translation, column-major. */
 const translation = (x, y, z = 0) => Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1);
 
-/** CSS `rotateX(deg)` then `rotateY(deg)`, column-major. */
-function rotation(rx, ry) {
-  const [a, b] = [rx * Math.PI / 180, ry * Math.PI / 180];
+/** CSS `rotateX(deg)` then `rotateY(deg)` then `rotateZ(deg)`, column-major. */
+function rotation(rx, ry, rz) {
+  const [a, b, c] = [rx, ry, rz].map((deg) => deg * Math.PI / 180);
   const x = Float64Array.of(1, 0, 0, 0, 0, Math.cos(a), Math.sin(a), 0, 0, -Math.sin(a), Math.cos(a), 0, 0, 0, 0, 1);
   const y = Float64Array.of(Math.cos(b), 0, -Math.sin(b), 0, 0, 1, 0, 0, Math.sin(b), 0, Math.cos(b), 0, 0, 0, 0, 1);
-  return multiply(x, y);
+  const z = Float64Array.of(Math.cos(c), Math.sin(c), 0, 0, -Math.sin(c), Math.cos(c), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+  return multiply(multiply(x, y), z);
 }
 
 export class Camera {
@@ -70,11 +73,15 @@ export class Camera {
     this.perspective = Number(options.perspective) > 0 ? Number(options.perspective) : null;
     this.rotateX = Number(options.rotateX) || 0;
     this.rotateY = Number(options.rotateY) || 0;
+    this.rotateZ = Number(options.rotateZ) || 0;
+    /** What `rotateX` / `rotateY` turn about: 'centre' (the board under the host's centre) or 'eye' (the viewer). */
+    this.pivot = options.pivot === 'eye' ? 'eye' : 'centre';
   }
+
 
   /** Whether the view is 3D: seen through a perspective, or tilted. */
   get is3d() {
-    return this.perspective !== null || this.rotateX !== 0 || this.rotateY !== 0;
+    return this.perspective !== null || Boolean(this.rotateX || this.rotateY || this.rotateZ);
   }
 
   /** A scale held inside `[minScale, maxScale]`. */
@@ -149,12 +156,18 @@ export class Camera {
     return Float64Array.of(s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, this.x, this.y, 0, 1);
   }
 
-  /** Canvas to host pixels (z toward the viewer): the tilt about the host's centre over the flat view. */
+  /**
+   * Canvas to host pixels (z toward the viewer): over the flat view, the turn and tilt about the pivot. The eye sits
+   * `perspective` px in front of the host's centre, so an eye pivot turns the board about the viewer (a flat camera
+   * has no eye and tilts about the centre). The board's own turn, about its normal, is the same about either.
+   */
   view(hostRect = {}) {
-    if (this.rotateX === 0 && this.rotateY === 0) return this.matrix;
+    if (!(this.rotateX || this.rotateY || this.rotateZ)) return this.matrix;
     const cx = (hostRect.width || 800) / 2;
     const cy = (hostRect.height || 600) / 2;
-    return multiply(multiply(translation(cx, cy), multiply(rotation(this.rotateX, this.rotateY), translation(-cx, -cy))), this.matrix);
+    const cz = this.pivot === 'eye' && this.perspective ? this.perspective : 0;
+    const turn = rotation(this.rotateX, this.rotateY, this.rotateZ);
+    return multiply(multiply(translation(cx, cy, cz), multiply(turn, translation(-cx, -cy, -cz))), this.matrix);
   }
 
   /** `view` through the perspective about the host's centre: host pixels in homogeneous form. */

@@ -101,11 +101,10 @@ export function runFrame(root, dt = 1) {
 
 /** Whether the camera differs from the one last written to the plane. */
 function syncCamera(root) {
-  const { x, y, scale, perspective, rotateX, rotateY } = root.camera;
-  const a = root.applied;
-  if (a && a.x === x && a.y === y && a.scale === scale && a.perspective === perspective
-    && a.rotateX === rotateX && a.rotateY === rotateY) return false;
-  root.applied = { x, y, scale, perspective, rotateX, rotateY };
+  const c = root.camera;
+  const now = [c.x, c.y, c.scale, c.perspective, c.rotateX, c.rotateY, c.rotateZ, c.pivot];
+  if (root.applied && now.every((value, index) => value === root.applied[index])) return false;
+  root.applied = now;
   return true;
 }
 
