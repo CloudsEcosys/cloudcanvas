@@ -4,7 +4,15 @@
 All notable changes to CloudCanvas. Versions follow semantic versioning; this file
 records the migration surface, not the commit history.
 
-## Unreleased
+## 0.8.0
+
+### Added
+
+- The camera turns the board in its own plane: `rotateZ` (degrees, about the host's centre), applied with `rotateX`
+  and `rotateY` as CSS's `rotateX() rotateY() rotateZ()`. `project`, `unproject`, pointer input and GPU blits follow it.
+- `pivot: 'eye'` on the camera: `rotateX` and `rotateY` turn the board about the viewer, `perspective` px in front of
+  the host's centre, so a drag looks around instead of tilting the board. `'centre'` is the default and draws as
+  before; a camera without a `perspective` has no eye and tilts about the centre.
 
 ### Changed
 

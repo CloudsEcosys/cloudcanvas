@@ -306,7 +306,8 @@ app.set({ orbit: true });                // Alt + drag turns, Alt + wheel moves 
 ```
 
 - The camera itself is 3D: `perspective` (px) and `rotateX` / `rotateY` (degrees) tilt the plane about the
-  host's centre, and pointer input still lands on the canvas plane. DOM and GPU blits line up at any tilt.
+  host's centre, or about the viewer with `pivot: 'eye'`; `rotateZ` turns it in its own plane. Pointer input still
+  lands on the canvas plane. DOM and GPU blits line up at any tilt.
 - The GPU draws only on frames where a drawn blit changed or the camera moved.
 - A gpu blit's DOM children are hidden with its proxy; draw them as gpu blits too, or keep them beside it.
 - So is anything the element itself shows: its focus outline, the select ring, resize handles, a drag grip. Use

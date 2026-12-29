@@ -39,8 +39,9 @@ and no busy predicate stops requesting frames: an idle board costs nothing.
 each only when it moved against the last write (five floats), so a still blit costs no DOM write and no
 string. Any function `(b, ctx) => void` can replace it.
 
-**Camera** (`camera.js`). Pan and zoom, and optionally 3D: `perspective`, `rotateX` and `rotateY` with CSS's own
-definitions, the tilt about the host's centre. A flat camera writes `translate3d(...) scale(...)` on the plane
+**Camera** (`camera.js`). Pan and zoom, and optionally 3D: `perspective`, `rotateX`, `rotateY` and `rotateZ` with
+CSS's own definitions, the tilt about the `pivot` (the host's centre, or the viewer's eye). A flat camera writes
+`translate3d(...) scale(...)` on the plane
 while it zooms; at rest the plane is laid out at its scale instead (`zoom` and a translate in its own units), and
 stays so while it is only panned, so it paints at its real size in engines that never redraw a scaled layer (below
 1 only while none of its HTML text is held at a minimum size under the zoom, checked again as blits change);
